@@ -55,6 +55,7 @@ onMounted(async () => {
     ><SettingsPanel
       :initial="initialConfig"
       :options="options"
+      :account-client="client"
       :saving="saving"
       :api="api"
       :plugin-id="pluginId"

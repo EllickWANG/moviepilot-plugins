@@ -265,7 +265,7 @@ function validateSettings(config) {
   return errors;
 }
 
-const {createElementVNode:_createElementVNode,resolveComponent:_resolveComponent,createVNode:_createVNode,createTextVNode:_createTextVNode,withCtx:_withCtx,renderList:_renderList,Fragment:_Fragment,openBlock:_openBlock,createElementBlock:_createElementBlock,toDisplayString:_toDisplayString,createBlock:_createBlock,createCommentVNode:_createCommentVNode,unref:_unref,vShow:_vShow,withDirectives:_withDirectives,withModifiers:_withModifiers,normalizeClass:_normalizeClass} = await importShared('vue');
+const {createElementVNode:_createElementVNode,resolveComponent:_resolveComponent,createVNode:_createVNode,createTextVNode:_createTextVNode,withCtx:_withCtx,renderList:_renderList,Fragment:_Fragment,openBlock:_openBlock,createElementBlock:_createElementBlock,toDisplayString:_toDisplayString,createBlock:_createBlock,createCommentVNode:_createCommentVNode,unref:_unref,vShow:_vShow,withDirectives:_withDirectives,withModifiers:_withModifiers,withKeys:_withKeys,normalizeClass:_normalizeClass} = await importShared('vue');
 
 
 const _hoisted_1 = { class: "stb-settings-header" };
@@ -281,17 +281,26 @@ const _hoisted_10 = { class: "stb-form-pair" };
 const _hoisted_11 = { class: "stb-settings-section-title" };
 const _hoisted_12 = {
   key: 2,
+  class: "stb-field-note mb-3",
+  role: "status"
+};
+const _hoisted_13 = { key: 4 };
+const _hoisted_14 = {
+  key: 1,
   class: "stb-field-note mb-3"
 };
-const _hoisted_13 = { class: "stb-form-pair" };
-const _hoisted_14 = { class: "stb-form-pair" };
-const _hoisted_15 = { class: "stb-account-actions" };
-const _hoisted_16 = { class: "stb-row-actions mt-3" };
-const _hoisted_17 = { class: "stb-form-pair" };
-const _hoisted_18 = { class: "stb-row-actions mt-3" };
-const _hoisted_19 = { class: "stb-settings-footer" };
+const _hoisted_15 = { class: "mb-3" };
+const _hoisted_16 = { class: "stb-form-pair" };
+const _hoisted_17 = { class: "stb-account-actions" };
+const _hoisted_18 = {
+  key: 2,
+  class: "stb-row-actions mt-3"
+};
+const _hoisted_19 = { class: "stb-form-pair" };
+const _hoisted_20 = { class: "stb-row-actions mt-3" };
+const _hoisted_21 = { class: "stb-settings-footer" };
 
-const {computed,reactive,ref,watch} = await importShared('vue');
+const {computed,nextTick,reactive,ref,watch} = await importShared('vue');
 
 const {useTheme} = await importShared('vuetify');
 
@@ -300,6 +309,7 @@ const _sfc_main = {
   props: {
   initial: { type: Object, default: () => ({}) },
   options: { type: Object, default: () => ({}) },
+  accountClient: { type: Object, required: true },
   saving: Boolean,
   busy: Boolean,
   api: { type: Object, default: () => ({}) },
@@ -320,25 +330,46 @@ const original = ref("");
 const discard = ref(false);
 // 站点账号走独立接口：密码只写不读，保存后由服务端加密落库。
 const accounts = ref([]);
+const savedAccounts = ref("");
+const selectedAccountSite = ref(null);
 const accountErrors = ref([]);
 const accountNotice = ref("");
 const accountsLoading = ref(false);
+const accountsLoaded = ref(false);
 const accountsSaving = ref(false);
+const accountsChanged = computed(() =>
+  accountsLoaded.value && JSON.stringify(normalizeAccounts(accounts.value)) !== savedAccounts.value,
+);
+const accountSites = computed(() => {
+  const byDomain = new Map();
+  for (const site of props.options.sites || []) {
+    if (site.domain && !byDomain.has(site.domain)) byDomain.set(site.domain, site);
+  }
+  return byDomain;
+});
+const availableAccountSites = computed(() => {
+  const configured = new Set(accounts.value.map(({ domain }) => domain));
+  return Array.from(accountSites.value.values()).filter((site) => !configured.has(site.domain));
+});
 const captchaKey = ref("");
 const captchaNotice = ref("");
 const captchaSaving = ref(false);
 const client = createClient(props.api, props.pluginId);
+function setAccountRows(response, errorMessage) {
+  if (!response.success || !Array.isArray(response.data?.accounts)) {
+    throw new Error(response.message || errorMessage);
+  }
+  accounts.value = response.data.accounts.map((item) => ({ ...item, password: "" }));
+  savedAccounts.value = JSON.stringify(normalizeAccounts(accounts.value));
+}
 async function loadAccounts() {
+  if (accountsLoading.value || accountsLoaded.value) return;
   accountsLoading.value = true;
+  accountErrors.value = [];
   try {
-    const response = await client.get("/accounts");
-    if (!response.success) throw new Error(response.message || "读取账号失败");
-    accounts.value = (response.data?.accounts || []).map((item) => ({
-      ...item,
-      password: "",
-      two_step: "",
-    }));
-    accountNotice.value = "";
+    const response = await props.accountClient.get("/accounts");
+    setAccountRows(response, "读取账号失败");
+    accountsLoaded.value = true;
   } catch (e) {
     accountErrors.value = [e?.message || "读取账号失败"];
   } finally {
@@ -346,14 +377,22 @@ async function loadAccounts() {
   }
 }
 async function saveAccounts() {
+  if (!accountsLoaded.value || accountsSaving.value) return;
+  accountNotice.value = "";
   accountErrors.value = validateAccounts(accounts.value);
+  for (const account of accounts.value) {
+    if (account.isNew && !account.password.trim()) {
+      accountErrors.value.push(`请填写 ${accountSites.value.get(account.domain)?.title || account.domain} 的密码`);
+    }
+  }
   if (accountErrors.value.length) return;
   accountsSaving.value = true;
   try {
-    const response = await client.post("/accounts", { accounts: accounts.value });
-    if (!response.success) throw new Error(response.message || "保存账号失败");
+    const response = await props.accountClient.post("/accounts", {
+      accounts: normalizeAccounts(accounts.value),
+    });
+    setAccountRows(response, "保存账号失败");
     accountNotice.value = response.message || "账号已保存";
-    await loadAccounts();
   } catch (e) {
     accountErrors.value = [e?.message || "保存账号失败"];
   } finally {
@@ -374,11 +413,14 @@ async function saveCaptcha() {
     captchaSaving.value = false;
   }
 }
-function addAccount() {
-  accounts.value = [...accounts.value, { domain: "", username: "", password: "", two_step: "", enabled: true }];
+async function addAccount(domain) {
+  if (!availableAccountSites.value.some((site) => site.domain === domain)) return;
+  accounts.value.push({ domain, username: "", password: "", enabled: true, isNew: true });
+  await nextTick();
+  selectedAccountSite.value = null;
 }
-function removeAccount(index) {
-  accounts.value = accounts.value.filter((_, i) => i !== index);
+function removeAccount(domain) {
+  accounts.value = accounts.value.filter((account) => account.domain !== domain);
 }
 watch(
   () => props.initial,
@@ -415,7 +457,7 @@ watch(
 watch(
   () => tab.value,
   (value) => {
-    if (value === "accounts" && !accounts.value.length) loadAccounts();
+    if (value === "accounts") loadAccounts();
   },
 );
 const dirty = computed(
@@ -424,7 +466,7 @@ const dirty = computed(
     original.value,
 );
 function close() {
-  if (dirty.value) discard.value = true;
+  if (dirty.value || accountsChanged.value) discard.value = true;
   else emit("close");
 }
 function submit() {
@@ -475,7 +517,7 @@ return (_ctx, _cache) => {
     class: _normalizeClass(["stb-settings", { 'stb-is-light': isLight.value }])
   }, [
     _createElementVNode("header", _hoisted_1, [
-      _cache[34] || (_cache[34] = _createElementVNode("div", null, [
+      _cache[35] || (_cache[35] = _createElementVNode("div", null, [
         _createElementVNode("h2", null, "统一监控与设置"),
         _createElementVNode("p", null, "一次配置，所有检测模块共用。")
       ], -1)),
@@ -494,25 +536,25 @@ return (_ctx, _cache) => {
     }, {
       default: _withCtx(() => [
         _createVNode(_component_v_tab, { value: "monitor" }, {
-          default: _withCtx(() => [...(_cache[35] || (_cache[35] = [
+          default: _withCtx(() => [...(_cache[36] || (_cache[36] = [
             _createTextVNode("监控计划", -1)
           ]))]),
           _: 1
         }),
         _createVNode(_component_v_tab, { value: "scope" }, {
-          default: _withCtx(() => [...(_cache[36] || (_cache[36] = [
+          default: _withCtx(() => [...(_cache[37] || (_cache[37] = [
             _createTextVNode("范围与策略", -1)
           ]))]),
           _: 1
         }),
         _createVNode(_component_v_tab, { value: "accounts" }, {
-          default: _withCtx(() => [...(_cache[37] || (_cache[37] = [
+          default: _withCtx(() => [...(_cache[38] || (_cache[38] = [
             _createTextVNode("站点账号", -1)
           ]))]),
           _: 1
         }),
         _createVNode(_component_v_tab, { value: "advanced" }, {
-          default: _withCtx(() => [...(_cache[38] || (_cache[38] = [
+          default: _withCtx(() => [...(_cache[39] || (_cache[39] = [
             _createTextVNode("高级适配", -1)
           ]))]),
           _: 1
@@ -549,7 +591,7 @@ return (_ctx, _cache) => {
                 density: "compact",
                 class: "mb-5"
               }, {
-                default: _withCtx(() => [...(_cache[39] || (_cache[39] = [
+                default: _withCtx(() => [...(_cache[40] || (_cache[40] = [
                   _createTextVNode("检测正在运行，可以先编辑，完成后再保存设置。", -1)
                 ]))]),
                 _: 1
@@ -557,7 +599,7 @@ return (_ctx, _cache) => {
             : _createCommentVNode("", true),
           _withDirectives(_createElementVNode("div", null, [
             _createElementVNode("div", _hoisted_3, [
-              _cache[40] || (_cache[40] = _createElementVNode("div", null, [
+              _cache[41] || (_cache[41] = _createElementVNode("div", null, [
                 _createElementVNode("h3", null, "统一监控计划"),
                 _createElementVNode("p", null, "按服务器时间执行；手动检测不受时段限制。")
               ], -1)),
@@ -590,8 +632,8 @@ return (_ctx, _cache) => {
                 density: "comfortable"
               }, null, 8, ["modelValue"])
             ]),
-            _cache[45] || (_cache[45] = _createElementVNode("p", { class: "stb-field-note" }, " 支持跨午夜，例如 22:00–06:00；开始与结束相同表示全天。 ", -1)),
-            _cache[46] || (_cache[46] = _createElementVNode("h3", { class: "mt-5 mb-3" }, "执行方式", -1)),
+            _cache[46] || (_cache[46] = _createElementVNode("p", { class: "stb-field-note" }, " 支持跨午夜，例如 22:00–06:00；开始与结束相同表示全天。 ", -1)),
+            _cache[47] || (_cache[47] = _createElementVNode("h3", { class: "mt-5 mb-3" }, "执行方式", -1)),
             _createVNode(_component_v_btn_toggle, {
               modelValue: draft.monitor_mode,
               "onUpdate:modelValue": _cache[4] || (_cache[4] = $event => ((draft.monitor_mode) = $event)),
@@ -606,7 +648,7 @@ return (_ctx, _cache) => {
                   value: "interval",
                   "prepend-icon": "mdi-timer-outline"
                 }, {
-                  default: _withCtx(() => [...(_cache[41] || (_cache[41] = [
+                  default: _withCtx(() => [...(_cache[42] || (_cache[42] = [
                     _createTextVNode("周期执行", -1)
                   ]))]),
                   _: 1
@@ -615,7 +657,7 @@ return (_ctx, _cache) => {
                   value: "fixed",
                   "prepend-icon": "mdi-clock-outline"
                 }, {
-                  default: _withCtx(() => [...(_cache[42] || (_cache[42] = [
+                  default: _withCtx(() => [...(_cache[43] || (_cache[43] = [
                     _createTextVNode("固定时刻", -1)
                   ]))]),
                   _: 1
@@ -654,8 +696,8 @@ return (_ctx, _cache) => {
                   hint: "多个时刻用逗号分隔，需位于允许执行的时段内",
                   "persistent-hint": ""
                 }, null, 8, ["modelValue"])),
-            _cache[47] || (_cache[47] = _createElementVNode("h3", { class: "mt-6 mb-1" }, "检测模块", -1)),
-            _cache[48] || (_cache[48] = _createElementVNode("p", { class: "stb-field-note" }, " 以下模块共用同一套执行计划和异常确认规则。 ", -1)),
+            _cache[48] || (_cache[48] = _createElementVNode("h3", { class: "mt-6 mb-1" }, "检测模块", -1)),
+            _cache[49] || (_cache[49] = _createElementVNode("p", { class: "stb-field-note" }, " 以下模块共用同一套执行计划和异常确认规则。 ", -1)),
             _createElementVNode("div", _hoisted_5, [
               (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_unref(MODULES), (label, key) => {
                 return (_openBlock(), _createBlock(_component_v_checkbox, {
@@ -671,7 +713,7 @@ return (_ctx, _cache) => {
               }), 128))
             ]),
             _createElementVNode("div", _hoisted_6, [
-              _cache[43] || (_cache[43] = _createElementVNode("div", null, [
+              _cache[44] || (_cache[44] = _createElementVNode("div", null, [
                 _createElementVNode("h3", null, "异常确认天数"),
                 _createElementVNode("p", null, "连续异常达到设定天数，才确认问题并提醒。")
               ], -1)),
@@ -694,7 +736,7 @@ return (_ctx, _cache) => {
               density: "compact",
               class: "mt-4"
             }, {
-              default: _withCtx(() => [...(_cache[44] || (_cache[44] = [
+              default: _withCtx(() => [...(_cache[45] || (_cache[45] = [
                 _createTextVNode("同一天重复异常只计一天；任何一次成功都会清零，漏测一天重新累计。记录会在重启后保留。", -1)
               ]))]),
               _: 1
@@ -703,8 +745,8 @@ return (_ctx, _cache) => {
             [_vShow, tab.value === 'monitor']
           ]),
           _withDirectives(_createElementVNode("div", null, [
-            _cache[50] || (_cache[50] = _createElementVNode("h3", { class: "mb-2" }, "站点范围", -1)),
-            _cache[51] || (_cache[51] = _createElementVNode("p", { class: "stb-field-note mb-4" }, " 不指定站点时，检测所有已启用站点。登录检查只对 M-Team 站点运行。 ", -1)),
+            _cache[51] || (_cache[51] = _createElementVNode("h3", { class: "mb-2" }, "站点范围", -1)),
+            _cache[52] || (_cache[52] = _createElementVNode("p", { class: "stb-field-note mb-4" }, " 不指定站点时，检测所有已启用站点。登录检查只对 M-Team 站点运行。 ", -1)),
             _createVNode(_component_v_autocomplete, {
               modelValue: draft.site_ids,
               "onUpdate:modelValue": _cache[9] || (_cache[9] = $event => ((draft.site_ids) = $event)),
@@ -747,7 +789,7 @@ return (_ctx, _cache) => {
               "hide-details": ""
             }, null, 8, ["modelValue"]),
             _createVNode(_component_v_divider, { class: "my-6" }),
-            _cache[52] || (_cache[52] = _createElementVNode("h3", { class: "mb-2" }, "种子维护", -1)),
+            _cache[53] || (_cache[53] = _createElementVNode("h3", { class: "mb-2" }, "种子维护", -1)),
             _createVNode(_component_v_select, {
               modelValue: draft.cleanup_downloader_names,
               "onUpdate:modelValue": _cache[13] || (_cache[13] = $event => ((draft.cleanup_downloader_names) = $event)),
@@ -772,7 +814,7 @@ return (_ctx, _cache) => {
               color: "primary",
               "hide-details": ""
             }, null, 8, ["modelValue"]),
-            _cache[53] || (_cache[53] = _createElementVNode("p", { class: "stb-field-note" }, " 只处理达到全局异常天数阈值的种子，删除前再次核对 missingFiles 状态。 ", -1)),
+            _cache[54] || (_cache[54] = _createElementVNode("p", { class: "stb-field-note" }, " 只处理达到全局异常天数阈值的种子，删除前再次核对 missingFiles 状态。 ", -1)),
             _createVNode(_component_v_switch, {
               modelValue: draft.cleanup_delete_files,
               "onUpdate:modelValue": _cache[15] || (_cache[15] = $event => ((draft.cleanup_delete_files) = $event)),
@@ -788,15 +830,15 @@ return (_ctx, _cache) => {
                   density: "compact",
                   class: "mt-3"
                 }, {
-                  default: _withCtx(() => [...(_cache[49] || (_cache[49] = [
+                  default: _withCtx(() => [...(_cache[50] || (_cache[50] = [
                     _createTextVNode("已开启删除数据文件。手动清理前会再次说明影响范围。", -1)
                   ]))]),
                   _: 1
                 }))
               : _createCommentVNode("", true),
             _createVNode(_component_v_divider, { class: "my-6" }),
-            _cache[54] || (_cache[54] = _createElementVNode("h3", { class: "mb-2" }, "长期未启动辅种", -1)),
-            _cache[55] || (_cache[55] = _createElementVNode("p", { class: "stb-field-note mb-4" }, "仅检查带指定完整标签的暂停任务。分类相同但没有该标签的任务不会纳入。", -1)),
+            _cache[55] || (_cache[55] = _createElementVNode("h3", { class: "mb-2" }, "长期未启动辅种", -1)),
+            _cache[56] || (_cache[56] = _createElementVNode("p", { class: "stb-field-note mb-4" }, "仅检查带指定完整标签的暂停任务。分类相同但没有该标签的任务不会纳入。", -1)),
             _createVNode(_component_v_text_field, {
               modelValue: draft.cleanup_stalled_tag,
               "onUpdate:modelValue": _cache[16] || (_cache[16] = $event => ((draft.cleanup_stalled_tag) = $event)),
@@ -823,10 +865,10 @@ return (_ctx, _cache) => {
               color: "primary",
               "hide-details": ""
             }, null, 8, ["modelValue"]),
-            _cache[56] || (_cache[56] = _createElementVNode("p", { class: "stb-field-note" }, "默认关闭。达到全局连续异常确认天数后，复查仍未启动且同路径无正常任务才可清理；始终只删除任务记录，保留数据文件。", -1)),
+            _cache[57] || (_cache[57] = _createElementVNode("p", { class: "stb-field-note" }, "默认关闭。达到全局连续异常确认天数后，复查仍未启动且同路径无正常任务才可清理；始终只删除任务记录，保留数据文件。", -1)),
             _createVNode(_component_v_divider, { class: "my-6" }),
-            _cache[57] || (_cache[57] = _createElementVNode("h3", { class: "mb-2" }, "检测条件", -1)),
-            _cache[58] || (_cache[58] = _createElementVNode("p", { class: "stb-field-note mb-4" }, " 这些条件决定单次检测是否异常；连续几天才确认，统一使用“异常确认天数”。 ", -1)),
+            _cache[58] || (_cache[58] = _createElementVNode("h3", { class: "mb-2" }, "检测条件", -1)),
+            _cache[59] || (_cache[59] = _createElementVNode("p", { class: "stb-field-note mb-4" }, " 这些条件决定单次检测是否异常；连续几天才确认，统一使用“异常确认天数”。 ", -1)),
             _createVNode(_component_v_autocomplete, {
               modelValue: draft.mteam_site_ids,
               "onUpdate:modelValue": _cache[19] || (_cache[19] = $event => ((draft.mteam_site_ids) = $event)),
@@ -874,7 +916,7 @@ return (_ctx, _cache) => {
           ]),
           _withDirectives(_createElementVNode("div", null, [
             _createElementVNode("div", _hoisted_11, [
-              _cache[59] || (_cache[59] = _createElementVNode("div", null, [
+              _cache[60] || (_cache[60] = _createElementVNode("div", null, [
                 _createElementVNode("h3", null, "Cookie 自动续期"),
                 _createElementVNode("p", null, "Cookie 失效时用保存的账号重新登录并写回，无需人工干预。")
               ], -1)),
@@ -903,13 +945,13 @@ return (_ctx, _cache) => {
               density: "compact",
               class: "mb-4"
             }, {
-              default: _withCtx(() => [...(_cache[60] || (_cache[60] = [
+              default: _withCtx(() => [...(_cache[61] || (_cache[61] = [
                 _createTextVNode("续期使用服务器上的无头浏览器，不依赖统一监控时段；被 Cloudflare 挑战的站点只报告状态，不会反复重登。", -1)
               ]))]),
               _: 1
             }),
-            _cache[65] || (_cache[65] = _createElementVNode("h3", { class: "mt-6 mb-1" }, "站点账号", -1)),
-            _cache[66] || (_cache[66] = _createElementVNode("p", { class: "stb-field-note mb-4" }, " 密码与二步验证密钥加密后保存，不会回传浏览器；留空表示保持原值不变。 ", -1)),
+            _cache[66] || (_cache[66] = _createElementVNode("h3", { class: "mt-6 mb-1" }, "站点账号", -1)),
+            _cache[67] || (_cache[67] = _createElementVNode("p", { class: "stb-field-note mb-4" }, " 从 MoviePilot 已有站点中选择。密码加密保存，已配置的密码留空即可保留。 ", -1)),
             (accountErrors.value.length)
               ? (_openBlock(), _createBlock(_component_v_alert, {
                   key: 0,
@@ -933,7 +975,8 @@ return (_ctx, _cache) => {
                   type: "success",
                   variant: "tonal",
                   density: "compact",
-                  class: "mb-4"
+                  class: "mb-4",
+                  role: "status"
                 }, {
                   default: _withCtx(() => [
                     _createTextVNode(_toDisplayString(accountNotice.value), 1)
@@ -943,108 +986,119 @@ return (_ctx, _cache) => {
               : _createCommentVNode("", true),
             (accountsLoading.value)
               ? (_openBlock(), _createElementBlock("div", _hoisted_12, "正在读取账号列表…"))
-              : _createCommentVNode("", true),
-            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(accounts.value, (account, index) => {
-              return (_openBlock(), _createElementBlock("div", {
-                key: index,
-                class: "stb-account-row"
-              }, [
-                _createElementVNode("div", _hoisted_13, [
-                  _createVNode(_component_v_text_field, {
-                    modelValue: account.domain,
-                    "onUpdate:modelValue": $event => ((account.domain) = $event),
-                    label: "站点域名",
-                    "aria-label": "站点域名",
-                    variant: "outlined",
-                    density: "comfortable",
-                    placeholder: "example.club"
-                  }, null, 8, ["modelValue", "onUpdate:modelValue"]),
-                  _createVNode(_component_v_text_field, {
-                    modelValue: account.username,
-                    "onUpdate:modelValue": $event => ((account.username) = $event),
-                    label: "用户名",
-                    "aria-label": "用户名",
-                    variant: "outlined",
-                    density: "comfortable"
-                  }, null, 8, ["modelValue", "onUpdate:modelValue"])
-                ]),
-                _createElementVNode("div", _hoisted_14, [
-                  _createVNode(_component_v_text_field, {
-                    modelValue: account.password,
-                    "onUpdate:modelValue": $event => ((account.password) = $event),
-                    label: account.has_password ? '密码（已配置，留空不变）' : '密码',
-                    "aria-label": "密码",
-                    type: "password",
-                    autocomplete: "new-password",
-                    variant: "outlined",
-                    density: "comfortable"
-                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
-                  _createVNode(_component_v_text_field, {
-                    modelValue: account.two_step,
-                    "onUpdate:modelValue": $event => ((account.two_step) = $event),
-                    label: account.has_two_step ? '二步密钥（已配置，留空不变）' : '二步密钥（可选）',
-                    "aria-label": "二步密钥",
-                    type: "password",
-                    autocomplete: "new-password",
-                    variant: "outlined",
-                    density: "comfortable"
-                  }, null, 8, ["modelValue", "onUpdate:modelValue", "label"])
-                ]),
-                _createElementVNode("div", _hoisted_15, [
-                  _createVNode(_component_v_switch, {
-                    modelValue: account.enabled,
-                    "onUpdate:modelValue": $event => ((account.enabled) = $event),
-                    color: "primary",
-                    label: "启用",
-                    "hide-details": "",
-                    density: "compact"
-                  }, null, 8, ["modelValue", "onUpdate:modelValue"]),
-                  _createVNode(_component_v_btn, {
+              : (!accountsLoaded.value && accountErrors.value.length)
+                ? (_openBlock(), _createBlock(_component_v_btn, {
+                    key: 3,
                     variant: "text",
-                    color: "error",
-                    "prepend-icon": "mdi-delete-outline",
-                    "aria-label": "删除该站点账号",
-                    onClick: $event => (removeAccount(index))
+                    onClick: loadAccounts
                   }, {
-                    default: _withCtx(() => [...(_cache[61] || (_cache[61] = [
-                      _createTextVNode("删除", -1)
+                    default: _withCtx(() => [...(_cache[62] || (_cache[62] = [
+                      _createTextVNode(" 重新读取账号 ", -1)
                     ]))]),
                     _: 1
-                  }, 8, ["onClick"])
-                ])
-              ]))
-            }), 128)),
-            _createElementVNode("div", _hoisted_16, [
-              _createVNode(_component_v_btn, {
-                variant: "text",
-                "prepend-icon": "mdi-plus",
-                onClick: addAccount
-              }, {
-                default: _withCtx(() => [...(_cache[62] || (_cache[62] = [
-                  _createTextVNode("添加站点", -1)
-                ]))]),
-                _: 1
-              }),
-              _createVNode(_component_v_btn, {
-                color: "primary",
-                variant: "flat",
-                "prepend-icon": "mdi-content-save-outline",
-                loading: accountsSaving.value,
-                disabled: accountsSaving.value,
-                onClick: saveAccounts
-              }, {
-                default: _withCtx(() => [...(_cache[63] || (_cache[63] = [
-                  _createTextVNode("保存账号", -1)
-                ]))]),
-                _: 1
-              }, 8, ["loading", "disabled"])
-            ]),
-            _cache[67] || (_cache[67] = _createElementVNode("h3", { class: "mt-8 mb-1" }, "验证码识别（多模态）", -1)),
-            _cache[68] || (_cache[68] = _createElementVNode("p", { class: "stb-field-note mb-4" }, " 登录遇到图形验证码时，用多模态模型识别。需要 OpenAI 兼容的 chat/completions 端点。 ", -1)),
-            _createElementVNode("div", _hoisted_17, [
+                  }))
+                : _createCommentVNode("", true),
+            (accountsLoaded.value)
+              ? (_openBlock(), _createElementBlock("div", _hoisted_13, [
+                  (availableAccountSites.value.length)
+                    ? (_openBlock(), _createBlock(_component_v_autocomplete, {
+                        key: 0,
+                        modelValue: selectedAccountSite.value,
+                        "onUpdate:modelValue": [
+                          _cache[24] || (_cache[24] = $event => ((selectedAccountSite).value = $event)),
+                          addAccount
+                        ],
+                        items: availableAccountSites.value,
+                        "item-value": "domain",
+                        label: "选择已有站点",
+                        variant: "outlined",
+                        density: "comfortable",
+                        disabled: accountsSaving.value
+                      }, null, 8, ["modelValue", "items", "disabled"]))
+                    : (Array.isArray(__props.options.sites) && !accounts.value.length)
+                      ? (_openBlock(), _createElementBlock("p", _hoisted_14, " 请先在 MoviePilot 站点管理中添加站点。 "))
+                      : _createCommentVNode("", true),
+                  (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(accounts.value, (account) => {
+                    return (_openBlock(), _createElementBlock("div", {
+                      key: account.domain,
+                      class: "stb-account-row"
+                    }, [
+                      _createElementVNode("h4", _hoisted_15, _toDisplayString(accountSites.value.get(account.domain)?.title || account.domain), 1),
+                      _createElementVNode("div", _hoisted_16, [
+                        _createVNode(_component_v_text_field, {
+                          modelValue: account.username,
+                          "onUpdate:modelValue": $event => ((account.username) = $event),
+                          label: "用户名",
+                          "aria-label": "用户名",
+                          disabled: accountsSaving.value,
+                          variant: "outlined",
+                          density: "comfortable",
+                          onKeydown: _withKeys(_withModifiers(saveAccounts, ["prevent"]), ["enter"])
+                        }, null, 8, ["modelValue", "onUpdate:modelValue", "disabled", "onKeydown"]),
+                        _createVNode(_component_v_text_field, {
+                          modelValue: account.password,
+                          "onUpdate:modelValue": $event => ((account.password) = $event),
+                          label: account.has_password ? '密码（已配置，留空不变）' : '密码',
+                          "aria-label": "密码",
+                          type: "password",
+                          autocomplete: "new-password",
+                          disabled: accountsSaving.value,
+                          variant: "outlined",
+                          density: "comfortable",
+                          onKeydown: _withKeys(_withModifiers(saveAccounts, ["prevent"]), ["enter"])
+                        }, null, 8, ["modelValue", "onUpdate:modelValue", "label", "disabled", "onKeydown"])
+                      ]),
+                      _createElementVNode("div", _hoisted_17, [
+                        _createVNode(_component_v_switch, {
+                          modelValue: account.enabled,
+                          "onUpdate:modelValue": $event => ((account.enabled) = $event),
+                          color: "primary",
+                          label: "启用",
+                          "hide-details": "",
+                          density: "compact",
+                          disabled: accountsSaving.value
+                        }, null, 8, ["modelValue", "onUpdate:modelValue", "disabled"]),
+                        _createVNode(_component_v_btn, {
+                          variant: "text",
+                          color: "error",
+                          "prepend-icon": "mdi-delete-outline",
+                          "aria-label": "删除该站点账号",
+                          disabled: accountsSaving.value,
+                          onClick: $event => (removeAccount(account.domain))
+                        }, {
+                          default: _withCtx(() => [...(_cache[63] || (_cache[63] = [
+                            _createTextVNode("删除", -1)
+                          ]))]),
+                          _: 1
+                        }, 8, ["disabled", "onClick"])
+                      ])
+                    ]))
+                  }), 128)),
+                  (accounts.value.length || accountsChanged.value)
+                    ? (_openBlock(), _createElementBlock("div", _hoisted_18, [
+                        _createVNode(_component_v_btn, {
+                          color: "primary",
+                          variant: "flat",
+                          "prepend-icon": "mdi-content-save-outline",
+                          loading: accountsSaving.value,
+                          disabled: !accountsChanged.value || accountsSaving.value,
+                          onClick: saveAccounts
+                        }, {
+                          default: _withCtx(() => [...(_cache[64] || (_cache[64] = [
+                            _createTextVNode("保存账号", -1)
+                          ]))]),
+                          _: 1
+                        }, 8, ["loading", "disabled"])
+                      ]))
+                    : _createCommentVNode("", true)
+                ]))
+              : _createCommentVNode("", true),
+            _cache[68] || (_cache[68] = _createElementVNode("h3", { class: "mt-8 mb-1" }, "验证码识别（多模态）", -1)),
+            _cache[69] || (_cache[69] = _createElementVNode("p", { class: "stb-field-note mb-4" }, " 登录遇到图形验证码时，用多模态模型识别。需要 OpenAI 兼容的 chat/completions 端点。 ", -1)),
+            _createElementVNode("div", _hoisted_19, [
               _createVNode(_component_v_text_field, {
                 modelValue: draft.captcha_base_url,
-                "onUpdate:modelValue": _cache[24] || (_cache[24] = $event => ((draft.captcha_base_url) = $event)),
+                "onUpdate:modelValue": _cache[25] || (_cache[25] = $event => ((draft.captcha_base_url) = $event)),
                 label: "接口地址",
                 "aria-label": "多模态接口地址",
                 variant: "outlined",
@@ -1052,7 +1106,7 @@ return (_ctx, _cache) => {
               }, null, 8, ["modelValue"]),
               _createVNode(_component_v_text_field, {
                 modelValue: draft.captcha_model,
-                "onUpdate:modelValue": _cache[25] || (_cache[25] = $event => ((draft.captcha_model) = $event)),
+                "onUpdate:modelValue": _cache[26] || (_cache[26] = $event => ((draft.captcha_model) = $event)),
                 label: "模型名称",
                 "aria-label": "多模态模型名称",
                 variant: "outlined",
@@ -1061,7 +1115,7 @@ return (_ctx, _cache) => {
             ]),
             _createVNode(_component_v_text_field, {
               modelValue: captchaKey.value,
-              "onUpdate:modelValue": _cache[26] || (_cache[26] = $event => ((captchaKey).value = $event)),
+              "onUpdate:modelValue": _cache[27] || (_cache[27] = $event => ((captchaKey).value = $event)),
               label: "API Key",
               "aria-label": "多模态 API Key",
               type: "password",
@@ -1072,7 +1126,7 @@ return (_ctx, _cache) => {
             }, null, 8, ["modelValue"]),
             (captchaNotice.value)
               ? (_openBlock(), _createBlock(_component_v_alert, {
-                  key: 3,
+                  key: 5,
                   type: "success",
                   variant: "tonal",
                   density: "compact",
@@ -1084,7 +1138,7 @@ return (_ctx, _cache) => {
                   _: 1
                 }))
               : _createCommentVNode("", true),
-            _createElementVNode("div", _hoisted_18, [
+            _createElementVNode("div", _hoisted_20, [
               _createVNode(_component_v_btn, {
                 variant: "text",
                 "prepend-icon": "mdi-content-save-outline",
@@ -1092,7 +1146,7 @@ return (_ctx, _cache) => {
                 disabled: captchaSaving.value,
                 onClick: saveCaptcha
               }, {
-                default: _withCtx(() => [...(_cache[64] || (_cache[64] = [
+                default: _withCtx(() => [...(_cache[65] || (_cache[65] = [
                   _createTextVNode("保存密钥", -1)
                 ]))]),
                 _: 1
@@ -1104,21 +1158,21 @@ return (_ctx, _cache) => {
           _withDirectives(_createElementVNode("div", null, [
             _createVNode(_component_v_switch, {
               modelValue: draft.enabled,
-              "onUpdate:modelValue": _cache[27] || (_cache[27] = $event => ((draft.enabled) = $event)),
+              "onUpdate:modelValue": _cache[28] || (_cache[28] = $event => ((draft.enabled) = $event)),
               color: "primary",
               label: "启用站点工具箱",
               "hide-details": ""
             }, null, 8, ["modelValue"]),
             _createVNode(_component_v_switch, {
               modelValue: draft.patch_userdata,
-              "onUpdate:modelValue": _cache[28] || (_cache[28] = $event => ((draft.patch_userdata) = $event)),
+              "onUpdate:modelValue": _cache[29] || (_cache[29] = $event => ((draft.patch_userdata) = $event)),
               color: "primary",
               label: "启用用户数据解析规则",
               "hide-details": ""
             }, null, 8, ["modelValue"]),
             _createVNode(_component_v_select, {
               modelValue: draft.error_retention_days,
-              "onUpdate:modelValue": _cache[29] || (_cache[29] = $event => ((draft.error_retention_days) = $event)),
+              "onUpdate:modelValue": _cache[30] || (_cache[30] = $event => ((draft.error_retention_days) = $event)),
               items: [
               { title: '1 天', value: 1 },
               { title: '3 天', value: 3 },
@@ -1129,11 +1183,11 @@ return (_ctx, _cache) => {
               variant: "outlined",
               class: "mt-5"
             }, null, 8, ["modelValue"]),
-            _cache[69] || (_cache[69] = _createElementVNode("h3", { class: "mb-2" }, "站点适配规则", -1)),
-            _cache[70] || (_cache[70] = _createElementVNode("p", { class: "stb-field-note mb-4" }, " 兼容 JSON、JSON 数组和 domain|base64(JSON)。请勿将账号、Cookie 或密钥写入规则。 ", -1)),
+            _cache[70] || (_cache[70] = _createElementVNode("h3", { class: "mb-2" }, "站点适配规则", -1)),
+            _cache[71] || (_cache[71] = _createElementVNode("p", { class: "stb-field-note mb-4" }, " 兼容 JSON、JSON 数组和 domain|base64(JSON)。请勿将账号、Cookie 或密钥写入规则。 ", -1)),
             _createVNode(_component_v_textarea, {
               modelValue: draft.site_conf,
-              "onUpdate:modelValue": _cache[30] || (_cache[30] = $event => ((draft.site_conf) = $event)),
+              "onUpdate:modelValue": _cache[31] || (_cache[31] = $event => ((draft.site_conf) = $event)),
               label: "规则内容",
               "aria-label": "规则内容",
               variant: "outlined",
@@ -1146,13 +1200,13 @@ return (_ctx, _cache) => {
             [_vShow, tab.value === 'advanced']
           ])
         ]),
-        _createElementVNode("footer", _hoisted_19, [
-          _createElementVNode("span", null, _toDisplayString(dirty.value ? "有未保存的修改" : "设置已同步"), 1),
+        _createElementVNode("footer", _hoisted_21, [
+          _createElementVNode("span", null, _toDisplayString(accountsChanged.value ? "账号有未保存的修改" : dirty.value ? "有未保存的修改" : "设置已同步"), 1),
           _createVNode(_component_v_btn, {
             variant: "text",
             onClick: close
           }, {
-            default: _withCtx(() => [...(_cache[71] || (_cache[71] = [
+            default: _withCtx(() => [...(_cache[72] || (_cache[72] = [
               _createTextVNode("取消", -1)
             ]))]),
             _: 1
@@ -1163,9 +1217,9 @@ return (_ctx, _cache) => {
             variant: "flat",
             "prepend-icon": "mdi-content-save-outline",
             loading: __props.saving,
-            disabled: __props.busy || __props.saving
+            disabled: __props.busy || __props.saving || accountsChanged.value
           }, {
-            default: _withCtx(() => [...(_cache[72] || (_cache[72] = [
+            default: _withCtx(() => [...(_cache[73] || (_cache[73] = [
               _createTextVNode("保存设置", -1)
             ]))]),
             _: 1
@@ -1176,7 +1230,7 @@ return (_ctx, _cache) => {
     }),
     _createVNode(_component_v_dialog, {
       modelValue: discard.value,
-      "onUpdate:modelValue": _cache[33] || (_cache[33] = $event => ((discard).value = $event)),
+      "onUpdate:modelValue": _cache[34] || (_cache[34] = $event => ((discard).value = $event)),
       "max-width": "420"
     }, {
       default: _withCtx(() => [
@@ -1189,21 +1243,21 @@ return (_ctx, _cache) => {
               default: _withCtx(() => [
                 _createVNode(_component_v_spacer),
                 _createVNode(_component_v_btn, {
-                  onClick: _cache[31] || (_cache[31] = $event => (discard.value = false))
+                  onClick: _cache[32] || (_cache[32] = $event => (discard.value = false))
                 }, {
-                  default: _withCtx(() => [...(_cache[73] || (_cache[73] = [
+                  default: _withCtx(() => [...(_cache[74] || (_cache[74] = [
                     _createTextVNode("继续编辑", -1)
                   ]))]),
                   _: 1
                 }),
                 _createVNode(_component_v_btn, {
                   color: "primary",
-                  onClick: _cache[32] || (_cache[32] = $event => {
+                  onClick: _cache[33] || (_cache[33] = $event => {
               discard.value = false;
               emit('close');
             })
                 }, {
-                  default: _withCtx(() => [...(_cache[74] || (_cache[74] = [
+                  default: _withCtx(() => [...(_cache[75] || (_cache[75] = [
                     _createTextVNode("放弃修改", -1)
                   ]))]),
                   _: 1

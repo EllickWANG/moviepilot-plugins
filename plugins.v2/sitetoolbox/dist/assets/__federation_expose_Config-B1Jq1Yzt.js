@@ -1,7 +1,7 @@
 import { importShared } from './__federation_fn_import-JrT3xvdd.js';
-import { c as createClient, _ as _sfc_main$1 } from './styles-DKnj9WSw.js';
+import { c as createClient, _ as _sfc_main$1 } from './styles-CAJ1BA0K.js';
 
-const {toDisplayString:_toDisplayString,createTextVNode:_createTextVNode,resolveComponent:_resolveComponent,withCtx:_withCtx,openBlock:_openBlock,createBlock:_createBlock,createCommentVNode:_createCommentVNode,createVNode:_createVNode,createElementBlock:_createElementBlock} = await importShared('vue');
+const {toDisplayString:_toDisplayString,createTextVNode:_createTextVNode,resolveComponent:_resolveComponent,withCtx:_withCtx,openBlock:_openBlock,createBlock:_createBlock,createCommentVNode:_createCommentVNode,unref:_unref,createVNode:_createVNode,createElementBlock:_createElementBlock} = await importShared('vue');
 
 
 const _hoisted_1 = { class: "stb-root" };
@@ -79,12 +79,13 @@ return (_ctx, _cache) => {
     _createVNode(_sfc_main$1, {
       initial: __props.initialConfig,
       options: options.value,
+      "account-client": _unref(client),
       saving: saving.value,
       api: __props.api,
       "plugin-id": __props.pluginId,
       onSave: save,
       onClose: _cache[0] || (_cache[0] = $event => (emit('close')))
-    }, null, 8, ["initial", "options", "saving", "api", "plugin-id"])
+    }, null, 8, ["initial", "options", "account-client", "saving", "api", "plugin-id"])
   ]))
 }
 }

@@ -1,11 +1,12 @@
 <script setup>
-import { computed, reactive, ref, watch } from "vue";
+import { computed, nextTick, reactive, ref, watch } from "vue";
 import { useTheme } from "vuetify";
 import { DEFAULTS, MODULES, normalizeAccounts, validateAccounts, validateSettings } from "../lib/model";
 import { createClient } from "../lib/client";
 const props = defineProps({
   initial: { type: Object, default: () => ({}) },
   options: { type: Object, default: () => ({}) },
+  accountClient: { type: Object, required: true },
   saving: Boolean,
   busy: Boolean,
   api: { type: Object, default: () => ({}) },
@@ -22,25 +23,46 @@ const original = ref("");
 const discard = ref(false);
 // 站点账号走独立接口：密码只写不读，保存后由服务端加密落库。
 const accounts = ref([]);
+const savedAccounts = ref("");
+const selectedAccountSite = ref(null);
 const accountErrors = ref([]);
 const accountNotice = ref("");
 const accountsLoading = ref(false);
+const accountsLoaded = ref(false);
 const accountsSaving = ref(false);
+const accountsChanged = computed(() =>
+  accountsLoaded.value && JSON.stringify(normalizeAccounts(accounts.value)) !== savedAccounts.value,
+);
+const accountSites = computed(() => {
+  const byDomain = new Map();
+  for (const site of props.options.sites || []) {
+    if (site.domain && !byDomain.has(site.domain)) byDomain.set(site.domain, site);
+  }
+  return byDomain;
+});
+const availableAccountSites = computed(() => {
+  const configured = new Set(accounts.value.map(({ domain }) => domain));
+  return Array.from(accountSites.value.values()).filter((site) => !configured.has(site.domain));
+});
 const captchaKey = ref("");
 const captchaNotice = ref("");
 const captchaSaving = ref(false);
 const client = createClient(props.api, props.pluginId);
+function setAccountRows(response, errorMessage) {
+  if (!response.success || !Array.isArray(response.data?.accounts)) {
+    throw new Error(response.message || errorMessage);
+  }
+  accounts.value = response.data.accounts.map((item) => ({ ...item, password: "" }));
+  savedAccounts.value = JSON.stringify(normalizeAccounts(accounts.value));
+}
 async function loadAccounts() {
+  if (accountsLoading.value || accountsLoaded.value) return;
   accountsLoading.value = true;
+  accountErrors.value = [];
   try {
-    const response = await client.get("/accounts");
-    if (!response.success) throw new Error(response.message || "读取账号失败");
-    accounts.value = (response.data?.accounts || []).map((item) => ({
-      ...item,
-      password: "",
-      two_step: "",
-    }));
-    accountNotice.value = "";
+    const response = await props.accountClient.get("/accounts");
+    setAccountRows(response, "读取账号失败");
+    accountsLoaded.value = true;
   } catch (e) {
     accountErrors.value = [e?.message || "读取账号失败"];
   } finally {
@@ -48,14 +70,22 @@ async function loadAccounts() {
   }
 }
 async function saveAccounts() {
+  if (!accountsLoaded.value || accountsSaving.value) return;
+  accountNotice.value = "";
   accountErrors.value = validateAccounts(accounts.value);
+  for (const account of accounts.value) {
+    if (account.isNew && !account.password.trim()) {
+      accountErrors.value.push(`请填写 ${accountSites.value.get(account.domain)?.title || account.domain} 的密码`);
+    }
+  }
   if (accountErrors.value.length) return;
   accountsSaving.value = true;
   try {
-    const response = await client.post("/accounts", { accounts: accounts.value });
-    if (!response.success) throw new Error(response.message || "保存账号失败");
+    const response = await props.accountClient.post("/accounts", {
+      accounts: normalizeAccounts(accounts.value),
+    });
+    setAccountRows(response, "保存账号失败");
     accountNotice.value = response.message || "账号已保存";
-    await loadAccounts();
   } catch (e) {
     accountErrors.value = [e?.message || "保存账号失败"];
   } finally {
@@ -76,11 +106,14 @@ async function saveCaptcha() {
     captchaSaving.value = false;
   }
 }
-function addAccount() {
-  accounts.value = [...accounts.value, { domain: "", username: "", password: "", two_step: "", enabled: true }];
+async function addAccount(domain) {
+  if (!availableAccountSites.value.some((site) => site.domain === domain)) return;
+  accounts.value.push({ domain, username: "", password: "", enabled: true, isNew: true });
+  await nextTick();
+  selectedAccountSite.value = null;
 }
-function removeAccount(index) {
-  accounts.value = accounts.value.filter((_, i) => i !== index);
+function removeAccount(domain) {
+  accounts.value = accounts.value.filter((account) => account.domain !== domain);
 }
 watch(
   () => props.initial,
@@ -117,7 +150,7 @@ watch(
 watch(
   () => tab.value,
   (value) => {
-    if (value === "accounts" && !accounts.value.length) loadAccounts();
+    if (value === "accounts") loadAccounts();
   },
 );
 const dirty = computed(
@@ -126,7 +159,7 @@ const dirty = computed(
     original.value,
 );
 function close() {
-  if (dirty.value) discard.value = true;
+  if (dirty.value || accountsChanged.value) discard.value = true;
   else emit("close");
 }
 function submit() {
@@ -460,7 +493,7 @@ function submit() {
           >
           <h3 class="mt-6 mb-1">站点账号</h3>
           <p class="stb-field-note mb-4">
-            密码与二步验证密钥加密后保存，不会回传浏览器；留空表示保持原值不变。
+            从 MoviePilot 已有站点中选择。密码加密保存，已配置的密码留空即可保留。
           </p>
           <v-alert
             v-if="accountErrors.length"
@@ -477,77 +510,81 @@ function submit() {
             variant="tonal"
             density="compact"
             class="mb-4"
+            role="status"
             >{{ accountNotice }}</v-alert
           >
-          <div v-if="accountsLoading" class="stb-field-note mb-3">正在读取账号列表…</div>
-          <div v-for="(account, index) in accounts" :key="index" class="stb-account-row">
-            <div class="stb-form-pair">
-              <v-text-field
-                v-model="account.domain"
-                label="站点域名"
-                aria-label="站点域名"
-                variant="outlined"
-                density="comfortable"
-                placeholder="example.club"
-              /><v-text-field
-                v-model="account.username"
-                label="用户名"
-                aria-label="用户名"
-                variant="outlined"
-                density="comfortable"
-              />
+          <div v-if="accountsLoading" class="stb-field-note mb-3" role="status">正在读取账号列表…</div>
+          <v-btn v-else-if="!accountsLoaded && accountErrors.length" variant="text" @click="loadAccounts">
+            重新读取账号
+          </v-btn>
+          <div v-if="accountsLoaded">
+            <v-autocomplete
+              v-if="availableAccountSites.length"
+              v-model="selectedAccountSite"
+              :items="availableAccountSites"
+              item-value="domain"
+              label="选择已有站点"
+              variant="outlined"
+              density="comfortable"
+              :disabled="accountsSaving"
+              @update:model-value="addAccount"
+            />
+            <p v-else-if="Array.isArray(options.sites) && !accounts.length" class="stb-field-note mb-3">
+              请先在 MoviePilot 站点管理中添加站点。
+            </p>
+            <div v-for="account in accounts" :key="account.domain" class="stb-account-row">
+              <h4 class="mb-3">{{ accountSites.get(account.domain)?.title || account.domain }}</h4>
+              <div class="stb-form-pair">
+                <v-text-field
+                  v-model="account.username"
+                  label="用户名"
+                  aria-label="用户名"
+                  :disabled="accountsSaving"
+                  variant="outlined"
+                  density="comfortable"
+                  @keydown.enter.prevent="saveAccounts"
+                /><v-text-field
+                  v-model="account.password"
+                  :label="account.has_password ? '密码（已配置，留空不变）' : '密码'"
+                  aria-label="密码"
+                  type="password"
+                  autocomplete="new-password"
+                  :disabled="accountsSaving"
+                  variant="outlined"
+                  density="comfortable"
+                  @keydown.enter.prevent="saveAccounts"
+                />
+              </div>
+              <div class="stb-account-actions">
+                <v-switch
+                  v-model="account.enabled"
+                  color="primary"
+                  label="启用"
+                  hide-details
+                  density="compact"
+                  :disabled="accountsSaving"
+                /><v-btn
+                  variant="text"
+                  color="error"
+                  prepend-icon="mdi-delete-outline"
+                  aria-label="删除该站点账号"
+                  :disabled="accountsSaving"
+                  @click="removeAccount(account.domain)"
+                  >删除</v-btn
+                >
+              </div>
             </div>
-            <div class="stb-form-pair">
-              <v-text-field
-                v-model="account.password"
-                :label="account.has_password ? '密码（已配置，留空不变）' : '密码'"
-                aria-label="密码"
-                type="password"
-                autocomplete="new-password"
-                variant="outlined"
-                density="comfortable"
-              /><v-text-field
-                v-model="account.two_step"
-                :label="account.has_two_step ? '二步密钥（已配置，留空不变）' : '二步密钥（可选）'"
-                aria-label="二步密钥"
-                type="password"
-                autocomplete="new-password"
-                variant="outlined"
-                density="comfortable"
-              />
-            </div>
-            <div class="stb-account-actions">
-              <v-switch
-                v-model="account.enabled"
+            <div v-if="accounts.length || accountsChanged" class="stb-row-actions mt-3">
+              <v-btn
                 color="primary"
-                label="启用"
-                hide-details
-                density="compact"
-              /><v-btn
-                variant="text"
-                color="error"
-                prepend-icon="mdi-delete-outline"
-                aria-label="删除该站点账号"
-                @click="removeAccount(index)"
-                >删除</v-btn
+                variant="flat"
+                prepend-icon="mdi-content-save-outline"
+                :loading="accountsSaving"
+                :disabled="!accountsChanged || accountsSaving"
+                @click="saveAccounts"
+                >保存账号</v-btn
               >
             </div>
-          </div>
-          <div class="stb-row-actions mt-3">
-            <v-btn
-              variant="text"
-              prepend-icon="mdi-plus"
-              @click="addAccount"
-              >添加站点</v-btn
-            ><v-btn
-              color="primary"
-              variant="flat"
-              prepend-icon="mdi-content-save-outline"
-              :loading="accountsSaving"
-              :disabled="accountsSaving"
-              @click="saveAccounts"
-              >保存账号</v-btn
-            >
           </div>
           <h3 class="mt-8 mb-1">验证码识别（多模态）</h3>
           <p class="stb-field-note mb-4">
@@ -639,7 +676,7 @@ function submit() {
         </div>
       </div>
       <footer class="stb-settings-footer">
-        <span>{{ dirty ? "有未保存的修改" : "设置已同步" }}</span
+        <span>{{ accountsChanged ? "账号有未保存的修改" : dirty ? "有未保存的修改" : "设置已同步" }}</span
         ><v-btn variant="text" @click="close">取消</v-btn
         ><v-btn
           type="submit"
@@ -647,7 +684,7 @@ function submit() {
           variant="flat"
           prepend-icon="mdi-content-save-outline"
           :loading="saving"
-          :disabled="busy || saving"
+          :disabled="busy || saving || accountsChanged"
           >保存设置</v-btn
         >
       </footer>

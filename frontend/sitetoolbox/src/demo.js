@@ -228,11 +228,14 @@ const errors = [
     last_at: `${day} 09:00:00`,
   },
 ];
+let demoAccounts = [];
 export const demoApi = {
   async get(path, options = {}) {
     await sleep(100);
     if (path === "plugin/sitetoolbox")
       return { success: true, data: clone(config) };
+    if (path.endsWith("/accounts"))
+      return { success: true, data: { accounts: clone(demoAccounts) } };
     if (path.endsWith("/overview"))
       return {
         success: true,
@@ -252,6 +255,7 @@ export const demoApi = {
           sites: names.map(([value, name, domain]) => ({
             value,
             title: `${name} (${domain})`,
+            domain,
             mteam: value === 29,
           })),
           downloaders: [
@@ -286,6 +290,15 @@ export const demoApi = {
   },
   async post(path, body = {}) {
     await sleep(120);
+    if (path.endsWith("/accounts")) {
+      demoAccounts = body.accounts.map(({ domain, username, password, enabled }) => ({
+        domain,
+        username,
+        enabled,
+        has_password: Boolean(password || demoAccounts.find((account) => account.domain === domain)?.has_password),
+      }));
+      return { success: true, data: { accounts: clone(demoAccounts) } };
+    }
     if (path.includes("/repair/rss"))
       return {
         success: false,

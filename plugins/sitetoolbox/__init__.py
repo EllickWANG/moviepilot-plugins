@@ -49,7 +49,7 @@ class sitetoolbox(_PluginBase):
     plugin_name = "站点工具箱"
     plugin_desc = "站点诊断与维护工作台，统一监控计划及连续异常确认，支持 RSS、用户数据、缺失种子和馒头登录检查。"
     plugin_icon = "mdi-toolbox"
-    plugin_version = "1.6.0"
+    plugin_version = "1.6.1"
     plugin_author = "Ellick"
     plugin_order = 40
     auth_level = 1
@@ -1170,8 +1170,11 @@ class _SiteToolboxErrorHandler(logging.Handler):
 
 
 def _api_options() -> schemas.Response:
-    sites = [{"value": site.id, "title": f"{site.name} ({site.domain})", "mteam": _is_mteam_site(site)}
-             for site in SiteOper().list_order_by_pri() if site and site.id]
+    sites = [
+        {"value": site.id, "title": f"{site.name} ({site.domain})", "mteam": _is_mteam_site(site),
+         "domain": StringUtils.get_url_domain(site.domain or "").lower()}
+        for site in SiteOper().list_order_by_pri() if site and site.id
+    ]
     return schemas.Response(success=True, data={"sites": sites, "downloaders": _downloader_options(), "modules": MODULES})
 
 

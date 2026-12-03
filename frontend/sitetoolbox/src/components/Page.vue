@@ -1468,6 +1468,7 @@ onBeforeUnmount(() => {
         v-if="settingsOpen"
         :initial="settings"
         :options="options"
+        :account-client="client"
         :saving="saving"
         :busy="busy"
         @save="saveSettings"

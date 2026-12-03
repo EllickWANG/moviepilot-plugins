@@ -1,5 +1,5 @@
 import { importShared } from './__federation_fn_import-JrT3xvdd.js';
-import { s as stateInfo, c as createClient, p as planSummary, M as MODULES, a as sortedSites, m as matchesSite, b as shortTime, d as sizeText, _ as _sfc_main$3 } from './styles-DKnj9WSw.js';
+import { s as stateInfo, c as createClient, p as planSummary, M as MODULES, a as sortedSites, m as matchesSite, b as shortTime, d as sizeText, _ as _sfc_main$3 } from './styles-CAJ1BA0K.js';
 
 const {resolveComponent:_resolveComponent$2,createVNode:_createVNode$1,toDisplayString:_toDisplayString$1,createElementVNode:_createElementVNode$1,normalizeClass:_normalizeClass$2,openBlock:_openBlock$2,createElementBlock:_createElementBlock$2} = await importShared('vue');
 
@@ -1915,11 +1915,12 @@ return (_ctx, _cache) => {
               key: 0,
               initial: settings.value,
               options: options.value,
+              "account-client": _unref(client),
               saving: saving.value,
               busy: busy.value,
               onSave: saveSettings,
               onClose: _cache[21] || (_cache[21] = $event => (settingsOpen.value = false))
-            }, null, 8, ["initial", "options", "saving", "busy"]))
+            }, null, 8, ["initial", "options", "account-client", "saving", "busy"]))
           : _createCommentVNode("", true)
       ]),
       _: 1

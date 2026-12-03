@@ -130,6 +130,19 @@ class CookieFlowTest(unittest.TestCase):
         with patch.object(PLUGIN.sitetoolbox, "_uninstall_error_capture"):
             self.plugin.init_plugin({"enabled": False, "cookie_login_enabled": True})
 
+    def test_account_site_options_use_existing_site_and_account_domain(self):
+        existing_site = site(site_id=24, domain="login.Example.club", cookie="private_cookie=1")
+        self.site_oper.return_value.list_order_by_pri.return_value = [existing_site]
+        with patch.object(PLUGIN, "_downloader_options", return_value=[]):
+            response = PLUGIN._api_options()
+        self.assertTrue(response.success)
+        self.assertEqual(response.data["sites"], [{
+            "value": 24,
+            "title": "示例站点 (login.Example.club)",
+            "mteam": False,
+            "domain": "example.club",
+        }])
+
     def test_account_password_is_encrypted_and_never_returned(self):
         accounts = [{"domain": "Example.club", "username": "u", "password": "plain-pw", "two_step": "TOTP"}]
         with patch.object(PLUGIN, "encrypt_secret", return_value="CIPHER") as encrypt:
