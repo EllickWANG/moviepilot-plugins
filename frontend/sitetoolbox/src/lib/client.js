@@ -14,8 +14,13 @@ export function createClient(api, pluginId = "sitetoolbox") {
   return {
     get,
     async post(path, body = {}) {
+      // 部分宿主注入的实例 API 缺少 post；全局 API 是宿主提供的兼容入口。
+      const post = typeof api.post === "function"
+        ? api.post.bind(api)
+        : globalThis.MoviePilotAPI?.post?.bind(globalThis.MoviePilotAPI);
+      if (!post) throw new Error("当前 MoviePilot 前端未提供 POST 接口，请更新前端后重试");
       return unwrap(
-        await api.post(`${base}${path}`, body, { feedback: "silent" }),
+        await post(`${base}${path}`, body, { feedback: "silent" }),
       );
     },
     async settings() {

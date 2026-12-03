@@ -12,6 +12,24 @@ import {
 import { createClient } from "../src/lib/client.js";
 
 const config = (changes) => ({ ...structuredClone(DEFAULTS), ...changes });
+test("POST uses the host global API when the injected API has no post method", async () => {
+  const previous = globalThis.MoviePilotAPI;
+  const calls = [];
+  globalThis.MoviePilotAPI = {
+    post(...args) {
+      calls.push(args);
+      return { success: true, data: { accounts: [] } };
+    },
+  };
+  try {
+    const result = await createClient({}, "sitetoolbox").post("/accounts", { accounts: [] });
+    assert.equal(result.success, true);
+    assert.deepEqual(calls, [["plugin/sitetoolbox/accounts", { accounts: [] }, { feedback: "silent" }]]);
+  } finally {
+    if (previous === undefined) delete globalThis.MoviePilotAPI;
+    else globalThis.MoviePilotAPI = previous;
+  }
+});
 test("stalled cross-seed settings require one exact tag and bounded age", () => {
   assert.equal(DEFAULTS.cleanup_stalled_tag, "keep_iyuu");
   assert.equal(DEFAULTS.cleanup_stalled_auto, false);

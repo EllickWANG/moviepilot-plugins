@@ -1,5 +1,5 @@
 import { importShared } from './__federation_fn_import-JrT3xvdd.js';
-import { c as createClient, _ as _sfc_main$1 } from './styles-1Scf6r79.js';
+import { c as createClient, _ as _sfc_main$1 } from './styles-B9ARm_WE.js';
 
 const {toDisplayString:_toDisplayString,createTextVNode:_createTextVNode,resolveComponent:_resolveComponent,withCtx:_withCtx,openBlock:_openBlock,createBlock:_createBlock,createCommentVNode:_createCommentVNode,unref:_unref,createVNode:_createVNode,createElementBlock:_createElementBlock} = await importShared('vue');
 
