@@ -56,6 +56,8 @@ onMounted(async () => {
       :initial="initialConfig"
       :options="options"
       :saving="saving"
+      :api="api"
+      :plugin-id="pluginId"
       @save="save"
       @close="emit('close')"
     />

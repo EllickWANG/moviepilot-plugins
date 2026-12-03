@@ -1,12 +1,15 @@
 <script setup>
 import { computed, reactive, ref, watch } from "vue";
 import { useTheme } from "vuetify";
-import { DEFAULTS, MODULES, validateSettings } from "../lib/model";
+import { DEFAULTS, MODULES, normalizeAccounts, validateAccounts, validateSettings } from "../lib/model";
+import { createClient } from "../lib/client";
 const props = defineProps({
   initial: { type: Object, default: () => ({}) },
   options: { type: Object, default: () => ({}) },
   saving: Boolean,
   busy: Boolean,
+  api: { type: Object, default: () => ({}) },
+  pluginId: { type: String, default: "sitetoolbox" },
 });
 const emit = defineEmits(["save", "close"]);
 const tab = ref("monitor");
@@ -17,6 +20,68 @@ const fixedTimes = ref("08:00");
 const errors = ref([]);
 const original = ref("");
 const discard = ref(false);
+// 站点账号走独立接口：密码只写不读，保存后由服务端加密落库。
+const accounts = ref([]);
+const accountErrors = ref([]);
+const accountNotice = ref("");
+const accountsLoading = ref(false);
+const accountsSaving = ref(false);
+const captchaKey = ref("");
+const captchaNotice = ref("");
+const captchaSaving = ref(false);
+const client = createClient(props.api, props.pluginId);
+async function loadAccounts() {
+  accountsLoading.value = true;
+  try {
+    const response = await client.get("/accounts");
+    if (!response.success) throw new Error(response.message || "读取账号失败");
+    accounts.value = (response.data?.accounts || []).map((item) => ({
+      ...item,
+      password: "",
+      two_step: "",
+    }));
+    accountNotice.value = "";
+  } catch (e) {
+    accountErrors.value = [e?.message || "读取账号失败"];
+  } finally {
+    accountsLoading.value = false;
+  }
+}
+async function saveAccounts() {
+  accountErrors.value = validateAccounts(accounts.value);
+  if (accountErrors.value.length) return;
+  accountsSaving.value = true;
+  try {
+    const response = await client.post("/accounts", { accounts: accounts.value });
+    if (!response.success) throw new Error(response.message || "保存账号失败");
+    accountNotice.value = response.message || "账号已保存";
+    await loadAccounts();
+  } catch (e) {
+    accountErrors.value = [e?.message || "保存账号失败"];
+  } finally {
+    accountsSaving.value = false;
+  }
+}
+async function saveCaptcha() {
+  captchaSaving.value = true;
+  captchaNotice.value = "";
+  try {
+    const response = await client.post("/captcha/config", { api_key: captchaKey.value });
+    if (!response.success) throw new Error(response.message || "保存失败");
+    captchaNotice.value = response.message || "多模态配置已保存";
+    captchaKey.value = "";
+  } catch (e) {
+    accountErrors.value = [e?.message || "保存失败"];
+  } finally {
+    captchaSaving.value = false;
+  }
+}
+function addAccount() {
+  accounts.value = [...accounts.value, { domain: "", username: "", password: "", two_step: "", enabled: true }];
+}
+function removeAccount(index) {
+  accounts.value = accounts.value.filter((_, i) => i !== index);
+}
 watch(
   () => props.initial,
   (value) => {
@@ -48,6 +113,12 @@ watch(
     errors.value = [];
   },
   { immediate: true },
+);
+watch(
+  () => tab.value,
+  (value) => {
+    if (value === "accounts" && !accounts.value.length) loadAccounts();
+  },
 );
 const dirty = computed(
   () =>
@@ -100,6 +171,7 @@ function submit() {
     <v-tabs v-model="tab" color="primary" class="stb-settings-tabs"
       ><v-tab value="monitor">监控计划</v-tab
       ><v-tab value="scope">范围与策略</v-tab
+      ><v-tab value="accounts">站点账号</v-tab
       ><v-tab value="advanced">高级适配</v-tab></v-tabs
     >
     <v-form @submit.prevent="submit">
@@ -358,6 +430,171 @@ function submit() {
               suffix="天"
               variant="outlined"
             />
+          </div>
+        </div>
+        <div v-show="tab === 'accounts'">
+          <div class="stb-settings-section-title">
+            <div>
+              <h3>Cookie 自动续期</h3>
+              <p>Cookie 失效时用保存的账号重新登录并写回，无需人工干预。</p>
+            </div>
+            <v-switch
+              v-model="draft.cookie_login_enabled"
+              color="primary"
+              label="启用自动续期"
+              inset
+              hide-details
+            />
+          </div>
+          <v-text-field
+            v-model="draft.cookie_login_cron"
+            label="自动续期周期"
+            aria-label="自动续期周期"
+            variant="outlined"
+            hint="Cron 表达式，5 段，例如 0 */4 * * * 表示每 4 小时"
+            persistent-hint
+            class="mb-4"
+          />
+          <v-alert type="info" variant="tonal" density="compact" class="mb-4"
+            >续期使用服务器上的无头浏览器，不依赖统一监控时段；被 Cloudflare 挑战的站点只报告状态，不会反复重登。</v-alert
+          >
+          <h3 class="mt-6 mb-1">站点账号</h3>
+          <p class="stb-field-note mb-4">
+            密码与二步验证密钥加密后保存，不会回传浏览器；留空表示保持原值不变。
+          </p>
+          <v-alert
+            v-if="accountErrors.length"
+            type="error"
+            variant="tonal"
+            density="compact"
+            class="mb-4"
+            role="alert"
+            ><div v-for="error in accountErrors" :key="error">{{ error }}</div></v-alert
+          >
+          <v-alert
+            v-if="accountNotice"
+            type="success"
+            variant="tonal"
+            density="compact"
+            class="mb-4"
+            >{{ accountNotice }}</v-alert
+          >
+          <div v-if="accountsLoading" class="stb-field-note mb-3">正在读取账号列表…</div>
+          <div v-for="(account, index) in accounts" :key="index" class="stb-account-row">
+            <div class="stb-form-pair">
+              <v-text-field
+                v-model="account.domain"
+                label="站点域名"
+                aria-label="站点域名"
+                variant="outlined"
+                density="comfortable"
+                placeholder="example.club"
+              /><v-text-field
+                v-model="account.username"
+                label="用户名"
+                aria-label="用户名"
+                variant="outlined"
+                density="comfortable"
+              />
+            </div>
+            <div class="stb-form-pair">
+              <v-text-field
+                v-model="account.password"
+                :label="account.has_password ? '密码（已配置，留空不变）' : '密码'"
+                aria-label="密码"
+                type="password"
+                autocomplete="new-password"
+                variant="outlined"
+                density="comfortable"
+              /><v-text-field
+                v-model="account.two_step"
+                :label="account.has_two_step ? '二步密钥（已配置，留空不变）' : '二步密钥（可选）'"
+                aria-label="二步密钥"
+                type="password"
+                autocomplete="new-password"
+                variant="outlined"
+                density="comfortable"
+              />
+            </div>
+            <div class="stb-account-actions">
+              <v-switch
+                v-model="account.enabled"
+                color="primary"
+                label="启用"
+                hide-details
+                density="compact"
+              /><v-btn
+                variant="text"
+                color="error"
+                prepend-icon="mdi-delete-outline"
+                aria-label="删除该站点账号"
+                @click="removeAccount(index)"
+                >删除</v-btn
+              >
+            </div>
+          </div>
+          <div class="stb-row-actions mt-3">
+            <v-btn
+              variant="text"
+              prepend-icon="mdi-plus"
+              @click="addAccount"
+              >添加站点</v-btn
+            ><v-btn
+              color="primary"
+              variant="flat"
+              prepend-icon="mdi-content-save-outline"
+              :loading="accountsSaving"
+              :disabled="accountsSaving"
+              @click="saveAccounts"
+              >保存账号</v-btn
+            >
+          </div>
+          <h3 class="mt-8 mb-1">验证码识别（多模态）</h3>
+          <p class="stb-field-note mb-4">
+            登录遇到图形验证码时，用多模态模型识别。需要 OpenAI 兼容的 chat/completions 端点。
+          </p>
+          <div class="stb-form-pair">
+            <v-text-field
+              v-model="draft.captcha_base_url"
+              label="接口地址"
+              aria-label="多模态接口地址"
+              variant="outlined"
+              placeholder="https://api.example.com/v1"
+            /><v-text-field
+              v-model="draft.captcha_model"
+              label="模型名称"
+              aria-label="多模态模型名称"
+              variant="outlined"
+              placeholder="支持图片输入的模型"
+            />
+          </div>
+          <v-text-field
+            v-model="captchaKey"
+            label="API Key"
+            aria-label="多模态 API Key"
+            type="password"
+            autocomplete="new-password"
+            variant="outlined"
+            hint="保存后不再回传，留空表示不修改"
+            persistent-hint
+          />
+          <v-alert
+            v-if="captchaNotice"
+            type="success"
+            variant="tonal"
+            density="compact"
+            class="mt-3"
+            >{{ captchaNotice }}</v-alert
+          >
+          <div class="stb-row-actions mt-3">
+            <v-btn
+              variant="text"
+              prepend-icon="mdi-content-save-outline"
+              :loading="captchaSaving"
+              :disabled="captchaSaving"
+              @click="saveCaptcha"
+              >保存密钥</v-btn
+            >
           </div>
         </div>
         <div v-show="tab === 'advanced'">

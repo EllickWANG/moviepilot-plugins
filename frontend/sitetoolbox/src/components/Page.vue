@@ -953,6 +953,21 @@ onBeforeUnmount(() => {
                 >检查数据</v-btn
               >
             </article>
+            <article>
+              <div>
+                <h3>Cookie 有效期</h3>
+                <p>
+                  检查配置范围内站点的 Cookie，失效的用已保存账号自动重新登录并写回。
+                </p>
+              </div>
+              <v-btn
+                variant="outlined"
+                prepend-icon="mdi-cookie-outline"
+                :disabled="busy"
+                @click="perform('/cookie/check')"
+                >检查 Cookie</v-btn
+              >
+            </article>
           </div>
           <div v-else>
             <div class="stb-section-heading">
@@ -1276,6 +1291,7 @@ onBeforeUnmount(() => {
                         rss: 'mdi-rss',
                         userdata: 'mdi-account-outline',
                         mteam: 'mdi-login-variant',
+                        cookie: 'mdi-cookie-outline',
                       }[check.key]
                     "
                     size="17"

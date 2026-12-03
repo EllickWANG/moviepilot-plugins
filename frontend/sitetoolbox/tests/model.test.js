@@ -5,6 +5,8 @@ import {
   matchesSite,
   sortedSites,
   validateSettings,
+  validateAccounts,
+  normalizeAccounts,
   planSummary,
 } from "../src/lib/model.js";
 import { createClient } from "../src/lib/client.js";
@@ -157,4 +159,42 @@ test("a new scheduled job prevents a stale settings form from interrupting it", 
     /检测正在运行/,
   );
   assert.equal(writes, 0);
+});
+
+test("cookie renewal settings validate cron and multimodal endpoint", () => {
+  assert.equal(DEFAULTS.cookie_login_enabled, false);
+  assert.equal(DEFAULTS.cookie_login_cron, "0 */4 * * *");
+  assert.deepEqual(validateSettings(config({})), []);
+  assert.match(
+    validateSettings(config({ cookie_login_enabled: true, cookie_login_cron: "" })).join(),
+    /执行周期/,
+  );
+  assert.match(
+    validateSettings(config({ cookie_login_cron: "0 */4 *" })).join(),
+    /Cron/,
+  );
+  assert.match(
+    validateSettings(config({ captcha_base_url: "api.example.com" })).join(),
+    /http/,
+  );
+  assert.deepEqual(
+    validateSettings(config({ captcha_base_url: "https://api.example.com/v1" })),
+    [],
+  );
+});
+
+test("site accounts are normalized and validated before saving", () => {
+  const accounts = normalizeAccounts([
+    { domain: " Example.club ", username: " user ", password: "p" },
+    { domain: "", username: "nobody" },
+    { domain: "example.club", username: "dupe" },
+  ]);
+  assert.equal(accounts.length, 2);
+  assert.equal(accounts[0].domain, "example.club");
+  assert.equal(accounts[0].username, "user");
+  assert.equal(accounts[0].enabled, true);
+  const errors = validateAccounts(accounts);
+  assert.match(errors.join(), /重复配置/);
+  assert.match(validateAccounts([{ domain: "a.club" }]).join(), /用户名/);
+  assert.deepEqual(validateAccounts([{ domain: "a.club", username: "u" }]), []);
 });

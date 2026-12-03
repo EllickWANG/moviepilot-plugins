@@ -1535,3 +1535,27 @@
     min-height: 40px;
   }
 }
+
+.stb-account-row {
+  padding: 16px 0;
+  border-bottom: 1px solid var(--stb-line);
+}
+.stb-account-row:first-of-type {
+  border-top: 1px solid var(--stb-line);
+}
+.stb-account-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 4px;
+}
+.stb-account-actions .v-switch .v-label {
+  font-size: 13px;
+  opacity: 0.78;
+}
+@media (max-width: 650px) {
+  .stb-account-actions {
+    flex-wrap: wrap;
+  }
+}

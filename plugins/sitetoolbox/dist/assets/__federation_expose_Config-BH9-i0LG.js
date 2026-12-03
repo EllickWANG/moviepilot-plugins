@@ -1,5 +1,5 @@
 import { importShared } from './__federation_fn_import-JrT3xvdd.js';
-import { c as createClient, _ as _sfc_main$1 } from './styles-BkOea-aU.js';
+import { c as createClient, _ as _sfc_main$1 } from './styles-DKnj9WSw.js';
 
 const {toDisplayString:_toDisplayString,createTextVNode:_createTextVNode,resolveComponent:_resolveComponent,withCtx:_withCtx,openBlock:_openBlock,createBlock:_createBlock,createCommentVNode:_createCommentVNode,createVNode:_createVNode,createElementBlock:_createElementBlock} = await importShared('vue');
 
@@ -80,9 +80,11 @@ return (_ctx, _cache) => {
       initial: __props.initialConfig,
       options: options.value,
       saving: saving.value,
+      api: __props.api,
+      "plugin-id": __props.pluginId,
       onSave: save,
       onClose: _cache[0] || (_cache[0] = $event => (emit('close')))
-    }, null, 8, ["initial", "options", "saving"])
+    }, null, 8, ["initial", "options", "saving", "api", "plugin-id"])
   ]))
 }
 }

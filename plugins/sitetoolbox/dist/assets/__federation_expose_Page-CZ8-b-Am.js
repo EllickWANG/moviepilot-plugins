@@ -1,5 +1,5 @@
 import { importShared } from './__federation_fn_import-JrT3xvdd.js';
-import { s as stateInfo, c as createClient, p as planSummary, M as MODULES, a as sortedSites, m as matchesSite, b as shortTime, d as sizeText, _ as _sfc_main$3 } from './styles-BkOea-aU.js';
+import { s as stateInfo, c as createClient, p as planSummary, M as MODULES, a as sortedSites, m as matchesSite, b as shortTime, d as sizeText, _ as _sfc_main$3 } from './styles-DKnj9WSw.js';
 
 const {resolveComponent:_resolveComponent$2,createVNode:_createVNode$1,toDisplayString:_toDisplayString$1,createElementVNode:_createElementVNode$1,normalizeClass:_normalizeClass$2,openBlock:_openBlock$2,createElementBlock:_createElementBlock$2} = await importShared('vue');
 
@@ -684,7 +684,7 @@ return (_ctx, _cache) => {
           class: "stb-toolbox-icon",
           size: "64"
         }),
-        _cache[28] || (_cache[28] = _createElementVNode("div", { class: "stb-heading" }, [
+        _cache[29] || (_cache[29] = _createElementVNode("div", { class: "stb-heading" }, [
           _createElementVNode("h1", null, "站点工具箱"),
           _createElementVNode("p", null, "统一监控站点的 RSS、用户数据、缺失种子和登录状态。")
         ], -1)),
@@ -697,7 +697,7 @@ return (_ctx, _cache) => {
             disabled: busy.value || loading.value,
             onClick: _cache[0] || (_cache[0] = $event => (perform('/monitor/run')))
           }, {
-            default: _withCtx(() => [...(_cache[26] || (_cache[26] = [
+            default: _withCtx(() => [...(_cache[27] || (_cache[27] = [
               _createTextVNode("立即检测", -1)
             ]))]),
             _: 1
@@ -707,7 +707,7 @@ return (_ctx, _cache) => {
             "prepend-icon": "mdi-cog-outline",
             onClick: openSettings
           }, {
-            default: _withCtx(() => [...(_cache[27] || (_cache[27] = [
+            default: _withCtx(() => [...(_cache[28] || (_cache[28] = [
               _createTextVNode("设置", -1)
             ]))]),
             _: 1
@@ -742,7 +742,7 @@ return (_ctx, _cache) => {
                 variant: "text",
                 onClick: _cache[1] || (_cache[1] = $event => (load()))
               }, {
-                default: _withCtx(() => [...(_cache[29] || (_cache[29] = [
+                default: _withCtx(() => [...(_cache[30] || (_cache[30] = [
                   _createTextVNode("重试", -1)
                 ]))]),
                 _: 1
@@ -762,13 +762,13 @@ return (_ctx, _cache) => {
             class: "my-4"
           }, {
             default: _withCtx(() => [
-              _cache[31] || (_cache[31] = _createTextVNode("插件已停用，定时监控和站点适配未运行。", -1)),
+              _cache[32] || (_cache[32] = _createTextVNode("插件已停用，定时监控和站点适配未运行。", -1)),
               _createVNode(_component_v_btn, {
                 variant: "text",
                 size: "small",
                 onClick: openSettings
               }, {
-                default: _withCtx(() => [...(_cache[30] || (_cache[30] = [
+                default: _withCtx(() => [...(_cache[31] || (_cache[31] = [
                   _createTextVNode("打开设置", -1)
                 ]))]),
                 _: 1
@@ -789,7 +789,7 @@ return (_ctx, _cache) => {
               _createElementVNode("strong", null, _toDisplayString(running.value[0].name), 1),
               _createElementVNode("span", null, _toDisplayString(running.value[0].message || "正在检测，请稍候…"), 1)
             ]),
-            _cache[32] || (_cache[32] = _createElementVNode("span", null, "结果会自动更新", -1))
+            _cache[33] || (_cache[33] = _createElementVNode("span", null, "结果会自动更新", -1))
           ]))
         : _createCommentVNode("", true),
       (loading.value && !overview.value)
@@ -798,7 +798,7 @@ return (_ctx, _cache) => {
               indeterminate: "",
               color: "primary"
             }),
-            _cache[33] || (_cache[33] = _createElementVNode("span", null, "正在读取站点状态…", -1))
+            _cache[34] || (_cache[34] = _createElementVNode("span", null, "正在读取站点状态…", -1))
           ]))
         : (overview.value)
           ? (_openBlock(), _createElementBlock(_Fragment, { key: 4 }, [
@@ -836,10 +836,10 @@ return (_ctx, _cache) => {
                         ], 8, _hoisted_10)
                       }), 64)),
                       _createElementVNode("div", _hoisted_11, [
-                        _cache[35] || (_cache[35] = _createElementVNode("small", null, "最后检测", -1)),
+                        _cache[36] || (_cache[36] = _createElementVNode("small", null, "最后检测", -1)),
                         _createElementVNode("span", null, _toDisplayString(_unref(shortTime)(lastChecked.value)), 1),
                         _createElementVNode("small", null, [
-                          _cache[34] || (_cache[34] = _createTextVNode("下次运行 ", -1)),
+                          _cache[35] || (_cache[35] = _createTextVNode("下次运行 ", -1)),
                           _createElementVNode("b", null, _toDisplayString(plan.value.next_run_at ? _unref(shortTime)(plan.value.next_run_at) : "未启用"), 1)
                         ])
                       ])
@@ -892,15 +892,15 @@ return (_ctx, _cache) => {
                                   type: "button",
                                   onClick: _cache[3] || (_cache[3] = $event => (sort('name')))
                                 }, [
-                                  _cache[36] || (_cache[36] = _createTextVNode(" 站点", -1)),
+                                  _cache[37] || (_cache[37] = _createTextVNode(" 站点", -1)),
                                   _createVNode(_component_v_icon, {
                                     icon: "mdi-unfold-more-horizontal",
                                     size: "16"
                                   })
                                 ])
                               ], 8, _hoisted_19),
-                              _cache[39] || (_cache[39] = _createElementVNode("th", null, "RSS", -1)),
-                              _cache[40] || (_cache[40] = _createElementVNode("th", null, "用户数据", -1)),
+                              _cache[40] || (_cache[40] = _createElementVNode("th", null, "RSS", -1)),
+                              _cache[41] || (_cache[41] = _createElementVNode("th", null, "用户数据", -1)),
                               _createElementVNode("th", {
                                 "aria-sort": sortAria('failure_days')
                               }, [
@@ -908,7 +908,7 @@ return (_ctx, _cache) => {
                                   type: "button",
                                   onClick: _cache[4] || (_cache[4] = $event => (sort('failure_days')))
                                 }, [
-                                  _cache[37] || (_cache[37] = _createTextVNode(" 连续异常", -1)),
+                                  _cache[38] || (_cache[38] = _createTextVNode(" 连续异常", -1)),
                                   _createVNode(_component_v_icon, {
                                     icon: "mdi-unfold-more-horizontal",
                                     size: "16"
@@ -922,14 +922,14 @@ return (_ctx, _cache) => {
                                   type: "button",
                                   onClick: _cache[5] || (_cache[5] = $event => (sort('last_checked_at')))
                                 }, [
-                                  _cache[38] || (_cache[38] = _createTextVNode(" 最近检测", -1)),
+                                  _cache[39] || (_cache[39] = _createTextVNode(" 最近检测", -1)),
                                   _createVNode(_component_v_icon, {
                                     icon: "mdi-unfold-more-horizontal",
                                     size: "16"
                                   })
                                 ])
                               ], 8, _hoisted_21),
-                              _cache[41] || (_cache[41] = _createElementVNode("th", null, "操作", -1))
+                              _cache[42] || (_cache[42] = _createElementVNode("th", null, "操作", -1))
                             ])
                           ]),
                           _createElementVNode("tbody", null, [
@@ -1000,7 +1000,7 @@ return (_ctx, _cache) => {
                                       disabled: busy.value,
                                       onClick: _withModifiers($event => (recheck(site)), ["stop"])
                                     }, {
-                                      default: _withCtx(() => [...(_cache[42] || (_cache[42] = [
+                                      default: _withCtx(() => [...(_cache[43] || (_cache[43] = [
                                         _createTextVNode("复测", -1)
                                       ]))]),
                                       _: 1
@@ -1012,7 +1012,7 @@ return (_ctx, _cache) => {
                                       "aria-label": `查看${site.name}详情`,
                                       onClick: _withModifiers($event => (choose(site, $event)), ["stop"])
                                     }, {
-                                      default: _withCtx(() => [...(_cache[43] || (_cache[43] = [
+                                      default: _withCtx(() => [...(_cache[44] || (_cache[44] = [
                                         _createTextVNode("详情", -1)
                                       ]))]),
                                       _: 1
@@ -1044,7 +1044,7 @@ return (_ctx, _cache) => {
                           filter.value = 'all';
                         })
                                         }, {
-                                          default: _withCtx(() => [...(_cache[44] || (_cache[44] = [
+                                          default: _withCtx(() => [...(_cache[45] || (_cache[45] = [
                                             _createTextVNode("清除筛选", -1)
                                           ]))]),
                                           _: 1
@@ -1090,7 +1090,7 @@ return (_ctx, _cache) => {
                   ]))
                 : (activeTab.value === 'maintenance')
                   ? (_openBlock(), _createElementBlock("section", _hoisted_36, [
-                      _cache[61] || (_cache[61] = _createElementVNode("div", { class: "stb-section-heading" }, [
+                      _cache[64] || (_cache[64] = _createElementVNode("div", { class: "stb-section-heading" }, [
                         _createElementVNode("div", null, [
                           _createElementVNode("h2", null, "维护工具"),
                           _createElementVNode("p", null, "先查看影响范围，再执行会修改数据的操作。")
@@ -1124,7 +1124,7 @@ return (_ctx, _cache) => {
                                   disabled: busy.value,
                                   onClick: _cache[9] || (_cache[9] = $event => (perform('/cleanup/missing/preview')))
                                 }, {
-                                  default: _withCtx(() => [...(_cache[45] || (_cache[45] = [
+                                  default: _withCtx(() => [...(_cache[46] || (_cache[46] = [
                                     _createTextVNode("扫描", -1)
                                   ]))]),
                                   _: 1
@@ -1136,7 +1136,7 @@ return (_ctx, _cache) => {
                                   disabled: busy.value || !confirmedCount.value,
                                   onClick: cleanup
                                 }, {
-                                  default: _withCtx(() => [...(_cache[46] || (_cache[46] = [
+                                  default: _withCtx(() => [...(_cache[47] || (_cache[47] = [
                                     _createTextVNode("清理已确认项", -1)
                                   ]))]),
                                   _: 1
@@ -1202,13 +1202,13 @@ return (_ctx, _cache) => {
                                   _createElementVNode("table", _hoisted_45, [
                                     _createElementVNode("thead", null, [
                                       _createElementVNode("tr", null, [
-                                        _cache[47] || (_cache[47] = _createElementVNode("th", null, "种子 / 下载器", -1)),
-                                        _cache[48] || (_cache[48] = _createElementVNode("th", null, "大小", -1)),
+                                        _cache[48] || (_cache[48] = _createElementVNode("th", null, "种子 / 下载器", -1)),
+                                        _cache[49] || (_cache[49] = _createElementVNode("th", null, "大小", -1)),
                                         (stalledView.value)
                                           ? (_openBlock(), _createElementBlock("th", _hoisted_46, "已添加"))
                                           : _createCommentVNode("", true),
-                                        _cache[49] || (_cache[49] = _createElementVNode("th", null, "确认状态", -1)),
-                                        _cache[50] || (_cache[50] = _createElementVNode("th", null, "保存路径", -1))
+                                        _cache[50] || (_cache[50] = _createElementVNode("th", null, "确认状态", -1)),
+                                        _cache[51] || (_cache[51] = _createElementVNode("th", null, "保存路径", -1))
                                       ])
                                     ]),
                                     _createElementVNode("tbody", null, [
@@ -1252,7 +1252,7 @@ return (_ctx, _cache) => {
                         : (maintenanceTab.value === 'rss')
                           ? (_openBlock(), _createElementBlock("div", _hoisted_53, [
                               _createElementVNode("article", null, [
-                                _cache[52] || (_cache[52] = _createElementVNode("div", null, [
+                                _cache[53] || (_cache[53] = _createElementVNode("div", null, [
                                   _createElementVNode("h3", null, "RSS 地址修复"),
                                   _createElementVNode("p", null, " 重新获取或规范化配置范围内站点的 RSS，验证成功后才写回地址。 ")
                                 ], -1)),
@@ -1262,7 +1262,7 @@ return (_ctx, _cache) => {
                                   disabled: busy.value,
                                   onClick: _cache[10] || (_cache[10] = $event => (repair()))
                                 }, {
-                                  default: _withCtx(() => [...(_cache[51] || (_cache[51] = [
+                                  default: _withCtx(() => [...(_cache[52] || (_cache[52] = [
                                     _createTextVNode("尝试修复", -1)
                                   ]))]),
                                   _: 1
@@ -1270,7 +1270,7 @@ return (_ctx, _cache) => {
                               ]),
                               _createElementVNode("article", null, [
                                 _createElementVNode("div", null, [
-                                  _cache[53] || (_cache[53] = _createElementVNode("h3", null, "馒头登录历史", -1)),
+                                  _cache[54] || (_cache[54] = _createElementVNode("h3", null, "馒头登录历史", -1)),
                                   _createElementVNode("p", null, " 检查真实网页登录记录，使用统一的 " + _toDisplayString(threshold.value) + " 天异常确认阈值。 ", 1)
                                 ]),
                                 _createVNode(_component_v_btn, {
@@ -1279,14 +1279,14 @@ return (_ctx, _cache) => {
                                   disabled: busy.value,
                                   onClick: _cache[11] || (_cache[11] = $event => (perform('/mteam/login/check')))
                                 }, {
-                                  default: _withCtx(() => [...(_cache[54] || (_cache[54] = [
+                                  default: _withCtx(() => [...(_cache[55] || (_cache[55] = [
                                     _createTextVNode("检查登录", -1)
                                   ]))]),
                                   _: 1
                                 }, 8, ["disabled"])
                               ]),
                               _createElementVNode("article", null, [
-                                _cache[56] || (_cache[56] = _createElementVNode("div", null, [
+                                _cache[57] || (_cache[57] = _createElementVNode("div", null, [
                                   _createElementVNode("h3", null, "用户数据完整性"),
                                   _createElementVNode("p", null, "先重新采集站点账号数据，再检查缺失字段、连接状态与过期情况。")
                                 ], -1)),
@@ -1296,8 +1296,25 @@ return (_ctx, _cache) => {
                                   disabled: busy.value,
                                   onClick: _cache[12] || (_cache[12] = $event => (perform('/check/userdata')))
                                 }, {
-                                  default: _withCtx(() => [...(_cache[55] || (_cache[55] = [
+                                  default: _withCtx(() => [...(_cache[56] || (_cache[56] = [
                                     _createTextVNode("检查数据", -1)
+                                  ]))]),
+                                  _: 1
+                                }, 8, ["disabled"])
+                              ]),
+                              _createElementVNode("article", null, [
+                                _cache[59] || (_cache[59] = _createElementVNode("div", null, [
+                                  _createElementVNode("h3", null, "Cookie 有效期"),
+                                  _createElementVNode("p", null, " 检查配置范围内站点的 Cookie，失效的用已保存账号自动重新登录并写回。 ")
+                                ], -1)),
+                                _createVNode(_component_v_btn, {
+                                  variant: "outlined",
+                                  "prepend-icon": "mdi-cookie-outline",
+                                  disabled: busy.value,
+                                  onClick: _cache[13] || (_cache[13] = $event => (perform('/cookie/check')))
+                                }, {
+                                  default: _withCtx(() => [...(_cache[58] || (_cache[58] = [
+                                    _createTextVNode("检查 Cookie", -1)
                                   ]))]),
                                   _: 1
                                 }, 8, ["disabled"])
@@ -1306,7 +1323,7 @@ return (_ctx, _cache) => {
                           : (_openBlock(), _createElementBlock("div", _hoisted_54, [
                               _createElementVNode("div", _hoisted_55, [
                                 _createElementVNode("div", null, [
-                                  _cache[57] || (_cache[57] = _createElementVNode("h3", null, "已加载的站点适配规则", -1)),
+                                  _cache[60] || (_cache[60] = _createElementVNode("h3", null, "已加载的站点适配规则", -1)),
                                   _createElementVNode("p", null, " 共 " + _toDisplayString(overview.value.rules.length) + " 个域名，兼容现有索引与用户数据规则。 ", 1)
                                 ]),
                                 _createVNode(_component_v_btn, {
@@ -1314,7 +1331,7 @@ return (_ctx, _cache) => {
                                   "prepend-icon": "mdi-tune-variant",
                                   onClick: openSettings
                                 }, {
-                                  default: _withCtx(() => [...(_cache[58] || (_cache[58] = [
+                                  default: _withCtx(() => [...(_cache[61] || (_cache[61] = [
                                     _createTextVNode("编辑规则", -1)
                                   ]))]),
                                   _: 1
@@ -1322,7 +1339,7 @@ return (_ctx, _cache) => {
                               ]),
                               _createElementVNode("div", _hoisted_56, [
                                 _createElementVNode("table", _hoisted_57, [
-                                  _cache[60] || (_cache[60] = _createElementVNode("thead", null, [
+                                  _cache[63] || (_cache[63] = _createElementVNode("thead", null, [
                                     _createElementVNode("tr", null, [
                                       _createElementVNode("th", null, "域名"),
                                       _createElementVNode("th", null, "索引适配"),
@@ -1342,7 +1359,7 @@ return (_ctx, _cache) => {
                                       ]))
                                     }), 128)),
                                     (!overview.value.rules.length)
-                                      ? (_openBlock(), _createElementBlock("tr", _hoisted_58, [...(_cache[59] || (_cache[59] = [
+                                      ? (_openBlock(), _createElementBlock("tr", _hoisted_58, [...(_cache[62] || (_cache[62] = [
                                           _createElementVNode("td", {
                                             colspan: "4",
                                             class: "stb-empty"
@@ -1357,7 +1374,7 @@ return (_ctx, _cache) => {
                   : (_openBlock(), _createElementBlock("section", _hoisted_59, [
                       (jobs.value.length)
                         ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
-                            _cache[62] || (_cache[62] = _createElementVNode("div", { class: "stb-section-heading" }, [
+                            _cache[65] || (_cache[65] = _createElementVNode("div", { class: "stb-section-heading" }, [
                               _createElementVNode("div", null, [
                                 _createElementVNode("h2", null, "最近后台任务"),
                                 _createElementVNode("p", null, "显示每类任务的最近一次执行状态。")
@@ -1400,7 +1417,7 @@ return (_ctx, _cache) => {
                             ])
                           ], 64))
                         : _createCommentVNode("", true),
-                      _cache[68] || (_cache[68] = _createElementVNode("div", { class: "stb-section-heading" }, [
+                      _cache[71] || (_cache[71] = _createElementVNode("div", { class: "stb-section-heading" }, [
                         _createElementVNode("div", null, [
                           _createElementVNode("h2", null, "检测运行记录"),
                           _createElementVNode("p", null, "查看最近 50 轮统一检测的结果与各模块执行情况。")
@@ -1412,8 +1429,8 @@ return (_ctx, _cache) => {
                               icon: "mdi-history",
                               size: "36"
                             }),
-                            _cache[63] || (_cache[63] = _createElementVNode("h3", null, "还没有统一检测记录", -1)),
-                            _cache[64] || (_cache[64] = _createElementVNode("p", null, "运行一次“立即检测”后，完整结果会保存在这里。", -1))
+                            _cache[66] || (_cache[66] = _createElementVNode("h3", null, "还没有统一检测记录", -1)),
+                            _cache[67] || (_cache[67] = _createElementVNode("p", null, "运行一次“立即检测”后，完整结果会保存在这里。", -1))
                           ]))
                         : _createCommentVNode("", true),
                       (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(runs.value, (run) => {
@@ -1452,7 +1469,7 @@ return (_ctx, _cache) => {
                       }), 128)),
                       _createVNode(_component_v_divider, { class: "my-7" }),
                       _createElementVNode("div", _hoisted_63, [
-                        _cache[66] || (_cache[66] = _createElementVNode("div", null, [
+                        _cache[69] || (_cache[69] = _createElementVNode("div", null, [
                           _createElementVNode("h2", null, "系统错误"),
                           _createElementVNode("p", null, "按相同来源和错误信息聚合，重复报错不会淹没诊断结果。")
                         ], -1)),
@@ -1462,7 +1479,7 @@ return (_ctx, _cache) => {
                           loading: errorsLoading.value,
                           onClick: loadErrors
                         }, {
-                          default: _withCtx(() => [...(_cache[65] || (_cache[65] = [
+                          default: _withCtx(() => [...(_cache[68] || (_cache[68] = [
                             _createTextVNode("刷新", -1)
                           ]))]),
                           _: 1
@@ -1471,7 +1488,7 @@ return (_ctx, _cache) => {
                       _createElementVNode("div", _hoisted_64, [
                         _createVNode(_component_v_text_field, {
                           modelValue: errorQuery.value,
-                          "onUpdate:modelValue": _cache[13] || (_cache[13] = $event => ((errorQuery).value = $event)),
+                          "onUpdate:modelValue": _cache[14] || (_cache[14] = $event => ((errorQuery).value = $event)),
                           label: "搜索错误或来源",
                           "aria-label": "搜索错误或来源",
                           "prepend-inner-icon": "mdi-magnify",
@@ -1481,7 +1498,7 @@ return (_ctx, _cache) => {
                         }, null, 8, ["modelValue"]),
                         _createVNode(_component_v_select, {
                           modelValue: errorLevel.value,
-                          "onUpdate:modelValue": _cache[14] || (_cache[14] = $event => ((errorLevel).value = $event)),
+                          "onUpdate:modelValue": _cache[15] || (_cache[15] = $event => ((errorLevel).value = $event)),
                           items: [
                 { title: '全部级别', value: 'all' },
                 { title: 'ERROR', value: 'ERROR' },
@@ -1511,7 +1528,7 @@ return (_ctx, _cache) => {
                         : _createCommentVNode("", true),
                       _createElementVNode("div", _hoisted_66, [
                         _createElementVNode("table", _hoisted_67, [
-                          _cache[67] || (_cache[67] = _createElementVNode("thead", null, [
+                          _cache[70] || (_cache[70] = _createElementVNode("thead", null, [
                             _createElementVNode("tr", null, [
                               _createElementVNode("th", null, "错误 / 来源"),
                               _createElementVNode("th", null, "次数"),
@@ -1544,7 +1561,7 @@ return (_ctx, _cache) => {
                         ? (_openBlock(), _createBlock(_component_v_pagination, {
                             key: 4,
                             modelValue: errorPage.value,
-                            "onUpdate:modelValue": _cache[15] || (_cache[15] = $event => ((errorPage).value = $event)),
+                            "onUpdate:modelValue": _cache[16] || (_cache[16] = $event => ((errorPage).value = $event)),
                             length: Math.ceil(errorGroups.value.total / 10),
                             "total-visible": 5,
                             density: "compact",
@@ -1556,7 +1573,7 @@ return (_ctx, _cache) => {
           : _createCommentVNode("", true),
       _createElementVNode("footer", _hoisted_73, [
         _createTextVNode(" 站点工具箱 v" + _toDisplayString(overview.value?.plugin_version || "1.5.0"), 1),
-        _cache[69] || (_cache[69] = _createElementVNode("span", null, "所有检测模块共用统一监控计划", -1))
+        _cache[72] || (_cache[72] = _createElementVNode("span", null, "所有检测模块共用统一监控计划", -1))
       ])
     ], 8, _hoisted_1),
     (mobile.value && detailOpen.value && selected.value && activeTab.value === 'sites')
@@ -1615,11 +1632,11 @@ return (_ctx, _cache) => {
             _createElementVNode("div", _hoisted_77, [
               _createElementVNode("button", {
                 class: _normalizeClass({ active: detailTab.value === 'diagnosis' }),
-                onClick: _cache[16] || (_cache[16] = $event => (detailTab.value = 'diagnosis'))
+                onClick: _cache[17] || (_cache[17] = $event => (detailTab.value = 'diagnosis'))
               }, " 诊断结果", 2),
               _createElementVNode("button", {
                 class: _normalizeClass({ active: detailTab.value === 'info' }),
-                onClick: _cache[17] || (_cache[17] = $event => (detailTab.value = 'info'))
+                onClick: _cache[18] || (_cache[18] = $event => (detailTab.value = 'info'))
               }, " 站点信息 ", 2)
             ]),
             (detailTab.value === 'diagnosis')
@@ -1634,13 +1651,13 @@ return (_ctx, _cache) => {
                       }, null, 8, ["icon"])
                     ], 2),
                     _createElementVNode("div", null, [
-                      _cache[70] || (_cache[70] = _createElementVNode("small", null, "当前状态", -1)),
+                      _cache[73] || (_cache[73] = _createElementVNode("small", null, "当前状态", -1)),
                       _createElementVNode("h3", {
                         class: _normalizeClass(`is-${selectedMeta.value.color}`)
                       }, _toDisplayString(selectedMeta.value.label), 3)
                     ]),
                     _createElementVNode("div", _hoisted_80, [
-                      _cache[71] || (_cache[71] = _createElementVNode("small", null, "连续异常", -1)),
+                      _cache[74] || (_cache[74] = _createElementVNode("small", null, "连续异常", -1)),
                       _createElementVNode("strong", null, [
                         _createTextVNode(_toDisplayString(selected.value.failure_days || 0) + " ", 1),
                         _createElementVNode("span", null, "/ " + _toDisplayString(threshold.value) + " 天", 1)
@@ -1649,11 +1666,11 @@ return (_ctx, _cache) => {
                   ]),
                   _createElementVNode("div", _hoisted_81, [
                     _createElementVNode("div", null, [
-                      _cache[72] || (_cache[72] = _createElementVNode("small", null, "首次异常", -1)),
+                      _cache[75] || (_cache[75] = _createElementVNode("small", null, "首次异常", -1)),
                       _createElementVNode("span", null, _toDisplayString(firstFailedAt.value), 1)
                     ]),
                     _createElementVNode("div", null, [
-                      _cache[73] || (_cache[73] = _createElementVNode("small", null, "最近检测", -1)),
+                      _cache[76] || (_cache[76] = _createElementVNode("small", null, "最近检测", -1)),
                       _createElementVNode("span", null, _toDisplayString(_unref(shortTime)(selected.value.last_checked_at)), 1)
                     ])
                   ]),
@@ -1682,6 +1699,7 @@ return (_ctx, _cache) => {
                         rss: 'mdi-rss',
                         userdata: 'mdi-account-outline',
                         mteam: 'mdi-login-variant',
+                        cookie: 'mdi-cookie-outline',
                       }[check.key]
                     ,
                               size: "17"
@@ -1707,9 +1725,9 @@ return (_ctx, _cache) => {
                         icon: "mdi-download-network-outline",
                         size: "17"
                       }),
-                      _cache[74] || (_cache[74] = _createElementVNode("span", null, "缺失种子按下载器监控", -1)),
+                      _cache[77] || (_cache[77] = _createElementVNode("span", null, "缺失种子按下载器监控", -1)),
                       _createElementVNode("button", {
-                        onClick: _cache[18] || (_cache[18] = $event => {
+                        onClick: _cache[19] || (_cache[19] = $event => {
                   activeTab.value = 'maintenance';
                   maintenanceTab.value = 'missing';
                   if (mobile.value) detailOpen.value = false;
@@ -1724,7 +1742,7 @@ return (_ctx, _cache) => {
                       "prepend-icon": "mdi-content-copy",
                       onClick: copyDiagnostic
                     }, {
-                      default: _withCtx(() => [...(_cache[75] || (_cache[75] = [
+                      default: _withCtx(() => [...(_cache[78] || (_cache[78] = [
                         _createTextVNode("复制诊断", -1)
                       ]))]),
                       _: 1
@@ -1737,9 +1755,9 @@ return (_ctx, _cache) => {
                           color: "primary",
                           "prepend-icon": "mdi-wrench-outline",
                           disabled: busy.value,
-                          onClick: _cache[19] || (_cache[19] = $event => (repair(selected.value)))
+                          onClick: _cache[20] || (_cache[20] = $event => (repair(selected.value)))
                         }, {
-                          default: _withCtx(() => [...(_cache[76] || (_cache[76] = [
+                          default: _withCtx(() => [...(_cache[79] || (_cache[79] = [
                             _createTextVNode("修复 RSS", -1)
                           ]))]),
                           _: 1
@@ -1749,39 +1767,39 @@ return (_ctx, _cache) => {
                 ]))
               : (_openBlock(), _createElementBlock("section", _hoisted_88, [
                   _createElementVNode("dl", _hoisted_89, [
-                    _cache[79] || (_cache[79] = _createElementVNode("dt", null, "站点名称", -1)),
+                    _cache[82] || (_cache[82] = _createElementVNode("dt", null, "站点名称", -1)),
                     _createElementVNode("dd", null, _toDisplayString(selected.value.name), 1),
-                    _cache[80] || (_cache[80] = _createElementVNode("dt", null, "域名", -1)),
+                    _cache[83] || (_cache[83] = _createElementVNode("dt", null, "域名", -1)),
                     _createElementVNode("dd", null, _toDisplayString(selected.value.domain), 1),
-                    _cache[81] || (_cache[81] = _createElementVNode("dt", null, "站点状态", -1)),
+                    _cache[84] || (_cache[84] = _createElementVNode("dt", null, "站点状态", -1)),
                     _createElementVNode("dd", null, _toDisplayString(selected.value.active ? "已启用" : "已停用"), 1),
-                    _cache[82] || (_cache[82] = _createElementVNode("dt", null, "监控范围", -1)),
+                    _cache[85] || (_cache[85] = _createElementVNode("dt", null, "监控范围", -1)),
                     _createElementVNode("dd", null, _toDisplayString(selected.value.monitored ? "已包含" : "未包含"), 1),
-                    _cache[83] || (_cache[83] = _createElementVNode("dt", null, "自定义适配", -1)),
+                    _cache[86] || (_cache[86] = _createElementVNode("dt", null, "自定义适配", -1)),
                     _createElementVNode("dd", null, _toDisplayString(selected.value.adapted ? "已加载" : "无自定义规则"), 1),
-                    _cache[84] || (_cache[84] = _createElementVNode("dt", null, "最近检测", -1)),
+                    _cache[87] || (_cache[87] = _createElementVNode("dt", null, "最近检测", -1)),
                     _createElementVNode("dd", null, _toDisplayString(selected.value.last_checked_at || "尚未检测"), 1),
-                    _cache[85] || (_cache[85] = _createElementVNode("dt", null, "RSS 条目 / 耗时", -1)),
+                    _cache[88] || (_cache[88] = _createElementVNode("dt", null, "RSS 条目 / 耗时", -1)),
                     _createElementVNode("dd", null, _toDisplayString(selected.value.checks.rss.count ?? "—") + " / " + _toDisplayString(selected.value.checks.rss.seconds ?? "—") + " 秒 ", 1),
-                    _cache[86] || (_cache[86] = _createElementVNode("dt", null, "RSS 来源", -1)),
+                    _cache[89] || (_cache[89] = _createElementVNode("dt", null, "RSS 来源", -1)),
                     _createElementVNode("dd", null, _toDisplayString(selected.value.checks.rss.source || "尚无记录"), 1),
-                    _cache[87] || (_cache[87] = _createElementVNode("dt", null, "用户等级", -1)),
+                    _cache[90] || (_cache[90] = _createElementVNode("dt", null, "用户等级", -1)),
                     _createElementVNode("dd", null, _toDisplayString(selected.value.checks.userdata.user_level || "尚无记录"), 1),
-                    _cache[88] || (_cache[88] = _createElementVNode("dt", null, "上传 / 下载", -1)),
+                    _cache[91] || (_cache[91] = _createElementVNode("dt", null, "上传 / 下载", -1)),
                     _createElementVNode("dd", null, _toDisplayString(_unref(sizeText)(selected.value.checks.userdata.upload)) + " / " + _toDisplayString(_unref(sizeText)(selected.value.checks.userdata.download)), 1),
-                    _cache[89] || (_cache[89] = _createElementVNode("dt", null, "分享率 / 魔力", -1)),
+                    _cache[92] || (_cache[92] = _createElementVNode("dt", null, "分享率 / 魔力", -1)),
                     _createElementVNode("dd", null, _toDisplayString(selected.value.checks.userdata.ratio ?? "—") + " / " + _toDisplayString(selected.value.checks.userdata.bonus ?? "—"), 1),
-                    _cache[90] || (_cache[90] = _createElementVNode("dt", null, "做种 / 下载中", -1)),
+                    _cache[93] || (_cache[93] = _createElementVNode("dt", null, "做种 / 下载中", -1)),
                     _createElementVNode("dd", null, _toDisplayString(selected.value.checks.userdata.seeding ?? "—") + " / " + _toDisplayString(selected.value.checks.userdata.leeching ?? "—"), 1),
-                    _cache[91] || (_cache[91] = _createElementVNode("dt", null, "做种体积", -1)),
+                    _cache[94] || (_cache[94] = _createElementVNode("dt", null, "做种体积", -1)),
                     _createElementVNode("dd", null, _toDisplayString(_unref(sizeText)(selected.value.checks.userdata.seeding_size)), 1),
-                    _cache[92] || (_cache[92] = _createElementVNode("dt", null, "用户数据更新", -1)),
+                    _cache[95] || (_cache[95] = _createElementVNode("dt", null, "用户数据更新", -1)),
                     _createElementVNode("dd", null, _toDisplayString(selected.value.checks.userdata.updated_at || "尚无记录"), 1),
                     (selected.value.checks.mteam)
                       ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
-                          _cache[77] || (_cache[77] = _createElementVNode("dt", null, "最近网页登录", -1)),
+                          _cache[80] || (_cache[80] = _createElementVNode("dt", null, "最近网页登录", -1)),
                           _createElementVNode("dd", null, _toDisplayString(selected.value.checks.mteam.last_login_at || "尚无记录"), 1),
-                          _cache[78] || (_cache[78] = _createElementVNode("dt", null, "最近访问", -1)),
+                          _cache[81] || (_cache[81] = _createElementVNode("dt", null, "最近访问", -1)),
                           _createElementVNode("dd", null, _toDisplayString(selected.value.checks.mteam.last_browse_at || "尚无记录"), 1)
                         ], 64))
                       : _createCommentVNode("", true)
@@ -1794,7 +1812,7 @@ return (_ctx, _cache) => {
                 icon: "mdi-text-box-search-outline",
                 size: "32"
               }),
-              _cache[93] || (_cache[93] = _createElementVNode("p", null, "选择一个站点，查看诊断与处理建议。", -1))
+              _cache[96] || (_cache[96] = _createElementVNode("p", null, "选择一个站点，查看诊断与处理建议。", -1))
             ]))
           : _createCommentVNode("", true),
       (overview.value)
@@ -1805,7 +1823,7 @@ return (_ctx, _cache) => {
                   icon: "mdi-clock-outline",
                   size: "22"
                 }),
-                _cache[94] || (_cache[94] = _createTextVNode("统一监控计划", -1))
+                _cache[97] || (_cache[97] = _createTextVNode("统一监控计划", -1))
               ]),
               _createVNode(_component_v_btn, {
                 size: "small",
@@ -1814,7 +1832,7 @@ return (_ctx, _cache) => {
                 "prepend-icon": "mdi-pencil-outline",
                 onClick: openSettings
               }, {
-                default: _withCtx(() => [...(_cache[95] || (_cache[95] = [
+                default: _withCtx(() => [...(_cache[98] || (_cache[98] = [
                   _createTextVNode("编辑计划", -1)
                 ]))]),
                 _: 1
@@ -1827,7 +1845,7 @@ return (_ctx, _cache) => {
                     icon: "mdi-clock-start",
                     size: "17"
                   }),
-                  _cache[96] || (_cache[96] = _createTextVNode("执行时间", -1))
+                  _cache[99] || (_cache[99] = _createTextVNode("执行时间", -1))
                 ]),
                 _createElementVNode("dd", null, "每天 " + _toDisplayString(summary.value.window), 1)
               ]),
@@ -1837,7 +1855,7 @@ return (_ctx, _cache) => {
                     icon: "mdi-timer-sync-outline",
                     size: "17"
                   }),
-                  _cache[97] || (_cache[97] = _createTextVNode("执行频率", -1))
+                  _cache[100] || (_cache[100] = _createTextVNode("执行频率", -1))
                 ]),
                 _createElementVNode("dd", null, _toDisplayString(summary.value.cadence), 1)
               ]),
@@ -1847,7 +1865,7 @@ return (_ctx, _cache) => {
                     icon: "mdi-clock-check-outline",
                     size: "17"
                   }),
-                  _cache[98] || (_cache[98] = _createTextVNode("下次运行", -1))
+                  _cache[101] || (_cache[101] = _createTextVNode("下次运行", -1))
                 ]),
                 _createElementVNode("dd", null, _toDisplayString(plan.value.next_run_at
                   ? _unref(shortTime)(plan.value.next_run_at)
@@ -1859,11 +1877,11 @@ return (_ctx, _cache) => {
                     icon: "mdi-shield-check-outline",
                     size: "17"
                   }),
-                  _cache[99] || (_cache[99] = _createTextVNode("异常确认天数 ", -1))
+                  _cache[102] || (_cache[102] = _createTextVNode("异常确认天数 ", -1))
                 ]),
                 _createElementVNode("dd", null, [
                   _createTextVNode(_toDisplayString(threshold.value) + " 天 ", 1),
-                  _cache[100] || (_cache[100] = _createElementVNode("small", null, "（所有模块共用）", -1))
+                  _cache[103] || (_cache[103] = _createElementVNode("small", null, "（所有模块共用）", -1))
                 ])
               ])
             ]),
@@ -1878,14 +1896,14 @@ return (_ctx, _cache) => {
                   })[key],
               )
               .join("、") || "未选择检测模块") + "。 ", 1),
-            _cache[101] || (_cache[101] = _createElementVNode("p", null, "成功即清零，同日多次只计一天；清理仅处理已确认项。", -1)),
+            _cache[104] || (_cache[104] = _createElementVNode("p", null, "成功即清零，同日多次只计一天；清理仅处理已确认项。", -1)),
             _createElementVNode("small", _hoisted_92, "按服务器时间执行" + _toDisplayString(plan.value.timezone ? ` · ${plan.value.timezone}` : ""), 1)
           ]))
         : _createCommentVNode("", true)
     ], 40, _hoisted_74),
     _createVNode(_component_v_dialog, {
       modelValue: settingsOpen.value,
-      "onUpdate:modelValue": _cache[21] || (_cache[21] = $event => ((settingsOpen).value = $event)),
+      "onUpdate:modelValue": _cache[22] || (_cache[22] = $event => ((settingsOpen).value = $event)),
       "max-width": "960",
       fullscreen: mobile.value,
       persistent: "",
@@ -1900,7 +1918,7 @@ return (_ctx, _cache) => {
               saving: saving.value,
               busy: busy.value,
               onSave: saveSettings,
-              onClose: _cache[20] || (_cache[20] = $event => (settingsOpen.value = false))
+              onClose: _cache[21] || (_cache[21] = $event => (settingsOpen.value = false))
             }, null, 8, ["initial", "options", "saving", "busy"]))
           : _createCommentVNode("", true)
       ]),
@@ -1908,7 +1926,7 @@ return (_ctx, _cache) => {
     }, 8, ["modelValue", "fullscreen"]),
     _createVNode(_component_v_dialog, {
       modelValue: confirmation.value.open,
-      "onUpdate:modelValue": _cache[23] || (_cache[23] = $event => ((confirmation.value.open) = $event)),
+      "onUpdate:modelValue": _cache[24] || (_cache[24] = $event => ((confirmation.value.open) = $event)),
       "max-width": "500"
     }, {
       default: _withCtx(() => [
@@ -1922,9 +1940,9 @@ return (_ctx, _cache) => {
                 _createVNode(_component_v_spacer),
                 _createVNode(_component_v_btn, {
                   variant: "text",
-                  onClick: _cache[22] || (_cache[22] = $event => (confirmation.value.open = false))
+                  onClick: _cache[23] || (_cache[23] = $event => (confirmation.value.open = false))
                 }, {
-                  default: _withCtx(() => [...(_cache[102] || (_cache[102] = [
+                  default: _withCtx(() => [...(_cache[105] || (_cache[105] = [
                     _createTextVNode("取消", -1)
                   ]))]),
                   _: 1
@@ -1950,7 +1968,7 @@ return (_ctx, _cache) => {
     }, 8, ["modelValue"]),
     _createVNode(_component_v_snackbar, {
       modelValue: snackbar.value.show,
-      "onUpdate:modelValue": _cache[25] || (_cache[25] = $event => ((snackbar.value.show) = $event)),
+      "onUpdate:modelValue": _cache[26] || (_cache[26] = $event => ((snackbar.value.show) = $event)),
       color: snackbar.value.color,
       location: "bottom",
       timeout: 4500
@@ -1961,7 +1979,7 @@ return (_ctx, _cache) => {
           variant: "text",
           icon: "mdi-close",
           size: "small",
-          onClick: _cache[24] || (_cache[24] = $event => (snackbar.value.show = false))
+          onClick: _cache[25] || (_cache[25] = $event => (snackbar.value.show = false))
         })
       ]),
       default: _withCtx(() => [

@@ -6,7 +6,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 
 
-MODULES = {"rss": "RSS 检测", "userdata": "用户数据", "missing": "缺失种子与未启动辅种", "mteam": "馒头登录检查"}
+MODULES = {"rss": "RSS 检测", "userdata": "用户数据", "missing": "缺失种子与未启动辅种", "mteam": "馒头登录检查", "cookie": "Cookie 有效性"}
 BAD_STATES = {"error", "warning", "offline"}
 
 
@@ -50,7 +50,10 @@ def normalize_plan(config: dict) -> dict:
             valid_times.append(str(value).strip())
         except (ValueError, TypeError):
             continue
-    modules = config.get("monitor_modules", list(MODULES))
+    # Cookie 续期默认不加入统一监控：它会写回站点 Cookie，属于写操作，
+    # 且未配置账号的站点会长期处于待续期状态，不适合默认纳入每日检测。
+    default_modules = [key for key in MODULES if key != "cookie"]
+    modules = config.get("monitor_modules", default_modules)
     return {
         "monitor_enabled": boolean(config.get("monitor_enabled"), True),
         "monitor_modules": [key for key in MODULES if isinstance(modules, list) and key in modules],

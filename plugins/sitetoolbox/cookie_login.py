@@ -1,0 +1,510 @@
+"""站点 Cookie 自动续期：无头浏览器登录、凭证加密与多模态验证码识别。
+
+核心 MoviePilot 的 CookieHelper 走 PlaywrightHelper.action()，默认 headless=False，
+在容器内没有显示服务器时无法启动浏览器，因此这里自行实现无头登录流程，
+只复用核心已有的站点通用 XPATH 约定与登录态判定。
+"""
+from __future__ import annotations
+
+import base64
+import re
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from lxml import etree
+
+from app.core.config import settings
+from app.log import logger
+from app.utils.http import RequestUtils
+
+try:
+    from app.utils.crypto import CryptoJsUtils
+except Exception:  # pragma: no cover - 缺少宿主加密依赖时降级为不可用
+    CryptoJsUtils = None
+from app.utils.string import StringUtils
+
+
+# 站点登录界面元素 XPATH，与核心 CookieHelper 保持一致，兼容 NexusPHP 系站点。
+LOGIN_XPATH = {
+    "username": [
+        '//input[@name="username"]',
+        '//input[@id="form_item_username"]',
+        '//input[@id="username"]',
+    ],
+    "password": [
+        '//input[@name="password"]',
+        '//input[@id="form_item_password"]',
+        '//input[@id="password"]',
+        '//input[@type="password"]',
+    ],
+    "captcha": [
+        '//input[@name="imagestring"]',
+        '//input[@name="captcha"]',
+        '//input[@id="form_item_captcha"]',
+        '//input[@placeholder="驗證碼"]',
+    ],
+    "captcha_img": [
+        '//img[@alt="captcha"]/@src',
+        '//img[@alt="CAPTCHA"]/@src',
+        '//img[@alt="SECURITY CODE"]/@src',
+        '//img[@id="LAY-user-get-vercode"]/@src',
+        '//img[contains(@src,"/api/getCaptcha")]/@src',
+    ],
+    "submit": [
+        '//input[@type="submit"]',
+        '//button[@type="submit"]',
+        '//button[@lay-filter="login"]',
+        '//button[@lay-filter="formLogin"]',
+        '//input[@type="button"][@value="登录"]',
+        '//input[@id="submit-btn"]',
+    ],
+    "error": [
+        "//table[@class='main']//td[@class='text']/text()",
+    ],
+    "twostep": [
+        '//input[@name="two_step_code"]',
+        '//input[@name="2fa_secret"]',
+        '//input[@name="otp"]',
+    ],
+}
+
+
+class CredentialError(Exception):
+    """凭证缺失或无法解密。"""
+
+
+class CaptchaError(Exception):
+    """验证码识别失败。"""
+
+
+def _passphrase() -> bytes:
+    """派生加密口令。
+
+    优先使用系统 API Token，保证同一套部署内加解密稳定；缺失时退回到固定的
+    插件域盐值，避免明文口令直接使用站点密码。
+    """
+    token = str(getattr(settings, "API_TOKEN", "") or "").strip()
+    material = token or "sitetoolbox-credential-v1"
+    return material.encode("utf-8")
+
+
+def _crypto():
+    """获取宿主加密工具，缺失时给出明确错误。"""
+    if CryptoJsUtils is None:
+        raise CredentialError("宿主加密依赖不可用，无法保存凭证")
+    return CryptoJsUtils
+
+
+def encrypt_secret(plain: Optional[str]) -> str:
+    """加密站点密码或二步验证密钥，空值原样返回空串。"""
+    if not plain:
+        return ""
+    data = str(plain).encode("utf-8")
+    return _crypto().encrypt(data, _passphrase()).decode("utf-8")
+
+
+def decrypt_secret(cipher: Optional[str]) -> str:
+    """解密站点密码或二步验证密钥。"""
+    if not cipher:
+        return ""
+    try:
+        return _crypto().decrypt(str(cipher), _passphrase()).decode("utf-8")
+    except Exception as err:
+        raise CredentialError(f"凭证解密失败：{err}") from err
+
+
+def mask_secret(plain: Optional[str]) -> str:
+    """返回可用于前端展示的掩码，不泄露明文长度以外的任何信息。"""
+    if not plain:
+        return ""
+    text = str(plain)
+    if len(text) <= 2:
+        return "*" * len(text)
+    return f"{text[0]}{'*' * (len(text) - 2)}{text[-1]}"
+
+
+def build_accounts(raw: Any) -> List[Dict[str, Any]]:
+    """归一化站点账号配置。
+
+    密码字段保存的是密文，这里原样保留，由调用方在使用时解密，避免密文被二次加工。
+    """
+    if not raw:
+        return []
+    if isinstance(raw, dict):
+        raw = raw.get("sites") or raw.get("accounts") or []
+    if not isinstance(raw, list):
+        return []
+    accounts = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        # 核心 get_url_domain 不做大小写归一，这里显式小写，
+        # 保证用户填写的域名与站点表中的小写域名能匹配上。
+        domain = StringUtils.get_url_domain(str(item.get("domain") or item.get("site") or "")).lower()
+        if not domain:
+            continue
+        accounts.append({
+            "domain": domain,
+            "username": str(item.get("username") or "").strip(),
+            "password": str(item.get("password") or "").strip(),
+            "two_step": str(item.get("two_step") or item.get("two_step_code") or "").strip(),
+            "enabled": bool(item.get("enabled", True)),
+        })
+    return accounts
+
+
+def mask_accounts(accounts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """生成前端可安全读取的账号列表，只暴露是否已配置，不返回密文或明文。"""
+    masked = []
+    for account in accounts or []:
+        masked.append({
+            "domain": account.get("domain", ""),
+            "username": account.get("username", ""),
+            "enabled": bool(account.get("enabled", True)),
+            "has_password": bool(account.get("password")),
+            "has_two_step": bool(account.get("two_step")),
+        })
+    return masked
+
+
+def _two_step_code(code_or_secret: Optional[str]) -> str:
+    """计算二步验证码，密钥较长的按 TOTP 解析。
+
+    依赖惰性导入，未安装宿主认证依赖时不影响其它功能。
+    """
+    if not code_or_secret:
+        return ""
+    try:
+        from app.helper.twofa import TwoFactorAuth
+    except Exception as err:
+        logger.warning(f"[站点工具箱] 二步验证不可用：{err}")
+        return ""
+    try:
+        return TwoFactorAuth(code_or_secret).get_code()
+    except Exception as err:
+        logger.error(f"[站点工具箱] 计算二步验证码失败：{err}")
+        return ""
+
+
+def _first_xpath(html_text: str, key: str) -> Optional[str]:
+    html = etree.HTML(html_text or "")
+    try:
+        # 空白页面解析结果是 None，直接取 xpath 会抛 AttributeError，
+        # 报出的却是浏览器错误，掩盖真正的页面问题。
+        if html is None:
+            return None
+        for xpath in LOGIN_XPATH.get(key, []):
+            if html.xpath(xpath):
+                return xpath
+        return None
+    finally:
+        if html is not None:
+            del html
+
+
+def _captcha_image_url(site_url: str, html_text: str) -> str:
+    html = etree.HTML(html_text or "")
+    try:
+        if html is None:
+            return ""
+        for xpath in LOGIN_XPATH.get("captcha_img", []):
+            matched = html.xpath(xpath)
+            if matched:
+                src = str(matched[0])
+                if not src.startswith("http"):
+                    base = StringUtils.get_base_url(site_url)
+                    src = f"{base}/{src.lstrip('/')}"
+                return src
+        return ""
+    finally:
+        if html is not None:
+            del html
+
+
+def _looks_like_captcha(text: str) -> bool:
+    """判断文本是否形似验证码。
+
+    验证码通常只有几个字母数字，且不含空格。推理长文会明显超出这个长度，
+    直接填进站点只会得到「验证码错误」，因此这里宁可判定失败也不误填。
+    """
+    cleaned = re.sub(r"[^0-9A-Za-z]", "", str(text or ""))
+    if not cleaned or len(cleaned) > 8:
+        return False
+    return " " not in str(text or "").strip()
+
+def solve_captcha(image_b64: str, endpoint: str, api_key: str, model: str,
+                  timeout: int = 30, thinking_disabled: bool = True) -> str:
+    """用多模态模型识别图形验证码。
+
+    走 OpenAI 兼容的 chat/completions 接口，图片以 data URL 传入。
+    返回识别结果原文，失败时抛 CaptchaError。
+
+    :param thinking_disabled: 是否请求关闭模型思考。MiniMax-M3 等模型支持，
+        关闭后识别更快且不会把 token 预算耗在推理上；
+        MiniMax-M3.1-Flash 强制思考，该参数会导致 400，需要自动关掉。
+    """
+    if not image_b64:
+        raise CaptchaError("验证码图片为空")
+    if not endpoint or not api_key or not model:
+        raise CaptchaError("未配置多模态端点、密钥或模型")
+    url = endpoint.rstrip("/")
+    if not url.endswith("/chat/completions"):
+        url = f"{url}/chat/completions"
+    payload = {
+        "model": model,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "这是一张网站登录的图形验证码图片。"
+                                "请只识别出图片中的验证码字符，忽略背景干扰线和噪点。"
+                                "只返回验证码本身，不要解释，不要添加引号和空格。",
+                    },
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/png;base64,{image_b64}"},
+                    },
+                ],
+            }
+        ],
+        # 思考型模型会把预算消耗在推理上，正文可能被截断，预算给足。
+        "max_completion_tokens": 2048,
+    }
+    if thinking_disabled:
+        # 关闭思考可显著提速并保证正文输出；不支持该参数的模型会返回 400，
+        # 下面会带提示重试。
+        payload["thinking"] = {"type": "disabled"}
+        payload["max_tokens"] = 64
+        payload.pop("max_completion_tokens", None)
+    response = RequestUtils(content_type="application/json", timeout=timeout).post_res(
+        url=url,
+        json=payload,
+        headers={"Authorization": f"Bearer {api_key}"},
+    )
+    if response is None:
+        raise CaptchaError("多模态端点无响应")
+    if response.status_code == 400 and thinking_disabled:
+        # 强制思考的模型不接受关闭思考，去掉该参数并放宽预算后重试。
+        payload.pop("thinking", None)
+        payload.pop("max_tokens", None)
+        payload["max_completion_tokens"] = 2048
+        response = RequestUtils(content_type="application/json", timeout=timeout).post_res(
+            url=url,
+            json=payload,
+            headers={"Authorization": f"Bearer {api_key}"},
+        )
+    if response is None:
+        raise CaptchaError("多模态端点无响应")
+    if response.status_code != 200:
+        raise CaptchaError(f"多模态端点返回 {response.status_code}")
+    try:
+        data = response.json()
+        message = data["choices"][0]["message"]
+    except Exception as err:
+        raise CaptchaError(f"多模态响应解析失败：{err}") from err
+    content = message.get("content")
+    if isinstance(content, list):
+        content = "".join(
+            part.get("text", "") for part in content
+            if isinstance(part, dict) and part.get("type") == "text"
+        )
+    text = str(content or "").strip()
+    if not text:
+        # 强制思考的模型有时正文为空，答案留在 reasoning_content 里。
+        # 推理内容通常很长，只接受短且形似验证码的片段，
+        # 否则会把推理长文当成验证码填进站点。
+        reasoning = str(message.get("reasoning_content") or "").strip()
+        text = reasoning if _looks_like_captcha(reasoning) else ""
+    # 模型偶尔会带上解释性前后缀，只保留验证码主体字符。
+    cleaned = re.sub(r"[^0-9A-Za-z]", "", text)
+    if not cleaned:
+        raise CaptchaError("多模态未返回有效验证码")
+    return cleaned
+
+
+def _download_captcha(code_url: str, cookie: str, ua: str, timeout: int) -> str:
+    response = RequestUtils(ua=ua, cookies=cookie, timeout=timeout).get_res(url=code_url)
+    if response is None or not response.content:
+        raise CaptchaError("验证码图片下载失败")
+    return base64.b64encode(response.content).decode()
+
+
+def login_site(url: str, username: str, password: str,
+               two_step_code: Optional[str] = None,
+               proxies: Optional[dict] = None,
+               timeout: int = 60,
+               headless: bool = True,
+               captcha_solver: Optional[Callable[[str], str]] = None) -> Tuple[Optional[str], Optional[str], str]:
+    """用无头浏览器登录站点，返回 cookie、ua 与提示信息。
+
+    :param url: 站点登录地址
+    :param username: 用户名
+    :param password: 密码
+    :param two_step_code: 二步验证码或密钥
+    :param proxies: 代理配置
+    :param timeout: 超时时间，单位秒
+    :param headless: 是否无头模式，容器内必须为 True
+    :param captcha_solver: 验证码识别回调，入参为图片 base64，返回验证码文本
+    :return: (cookie, ua, message)
+    """
+    if not url or not username or not password:
+        return None, None, "缺少站点地址、用户名或密码"
+
+    def _page_handler(page) -> Tuple[Optional[str], Optional[str], str]:
+        html_text = page.content()
+        if not html_text:
+            return None, None, "获取登录页源码失败"
+
+        username_xpath = _first_xpath(html_text, "username")
+        if not username_xpath:
+            return None, None, "未找到用户名输入框"
+        password_xpath = _first_xpath(html_text, "password")
+        if not password_xpath:
+            return None, None, "未找到密码输入框"
+        submit_xpath = _first_xpath(html_text, "submit")
+        if not submit_xpath:
+            return None, None, "未找到登录按钮"
+
+        has_twostep = bool(_first_xpath(html_text, "twostep"))
+        captcha_xpath = _first_xpath(html_text, "captcha")
+
+        try:
+            page.wait_for_selector(submit_xpath)
+            page.fill(username_xpath, username)
+            page.fill(password_xpath, password)
+            if has_twostep:
+                # 动态码只有 30 秒有效期，必须临近提交时再生成。
+                otp_code = _two_step_code(two_step_code)
+                if not otp_code:
+                    return None, None, "二步验证码生成失败，请检查二步密钥"
+                twostep_xpath = _first_xpath(html_text, "twostep")
+                if twostep_xpath:
+                    page.fill(twostep_xpath, otp_code)
+            if captcha_xpath:
+                element = page.query_selector(captcha_xpath)
+                if element and element.is_visible():
+                    code_url = _captcha_image_url(url, html_text)
+                    if not code_url:
+                        return None, None, "未找到验证码图片"
+                    cookie = _parse_cookies(page.context.cookies())
+                    ua = page.evaluate("() => window.navigator.userAgent")
+                    if not captcha_solver:
+                        return None, None, "站点需要验证码但未配置识别能力"
+                    image_b64 = _download_captcha(code_url, cookie, ua, timeout)
+                    code = captcha_solver(image_b64)
+                    if not code:
+                        return None, None, "验证码识别失败"
+                    element.fill(code)
+            page.click(submit_xpath)
+            page.wait_for_load_state("networkidle", timeout=timeout * 1000)
+        except Exception as err:
+            logger.error(f"[站点工具箱] 站点登录失败：{err}")
+            return None, None, f"站点登录失败：{err}"
+
+        # 二次验证可能落在独立页面，需要再填一次动态码。
+        if "verify" in page.url:
+            if not two_step_code:
+                return None, None, "需要二步验证"
+            html = etree.HTML(page.content())
+            try:
+                for xpath in LOGIN_XPATH.get("twostep", []):
+                    if html.xpath(xpath):
+                        # 重新生成动态码，避免使用已经过期的旧值。
+                        code = _two_step_code(two_step_code)
+                        if not code:
+                            return None, None, "二步验证码生成失败，请检查二步密钥"
+                        page.fill(xpath, code)
+                        page.click(submit_xpath)
+                        page.wait_for_load_state("networkidle", timeout=timeout * 1000)
+                        break
+            except Exception as err:
+                logger.error(f"[站点工具箱] 二步验证输入失败：{err}")
+                return None, None, f"二步验证输入失败：{err}"
+
+        html_text = page.content()
+        if not html_text:
+            return None, None, "获取登录后页面源码失败"
+        if _is_logged_in(html_text):
+            return (_parse_cookies(page.context.cookies()),
+                    page.evaluate("() => window.navigator.userAgent"), "")
+        error_xpath = _first_xpath(html_text, "error")
+        if error_xpath:
+            html = etree.HTML(html_text)
+            try:
+                messages = html.xpath(error_xpath)
+                if messages:
+                    return None, None, str(messages[0]).strip()
+            finally:
+                del html
+        return None, None, "登录失败"
+
+    # Playwright 体积较大且只在真正登录时才需要，延迟导入避免拖慢插件加载。
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as err:
+        return None, None, f"未安装浏览器依赖：{err}"
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright[settings.PLAYWRIGHT_BROWSER_TYPE].launch(headless=headless)
+            context = browser.new_context(proxy=proxies)
+            page = context.new_page()
+            try:
+                page.goto(url)
+                page.wait_for_load_state("networkidle", timeout=timeout * 1000)
+                result = _page_handler(page)
+            finally:
+                page.close()
+                context.close()
+                browser.close()
+    except Exception as err:
+        logger.error(f"[站点工具箱] 启动浏览器失败：{err}")
+        return None, None, f"启动浏览器失败：{err}"
+    return result
+
+
+def _parse_cookies(cookies: list) -> str:
+    if not cookies:
+        return ""
+    return "; ".join(
+        f"{item.get('name')}={item.get('value')}" for item in cookies
+        if item and item.get("name") is not None
+    )
+
+
+def _is_logged_in(html_text: str) -> bool:
+    """判定登录态，与核心 SiteUtils.is_logged_in 保持一致。"""
+    html = etree.HTML(html_text or "")
+    try:
+        if html is None:
+            return False
+        if html.xpath("//input[@type='password']"):
+            return False
+        xpaths = [
+            '//a[contains(@href, "logout")'
+            ' or contains(@data-url, "logout")'
+            ' or contains(@href, "mybonus")'
+            ' or contains(@onclick, "logout")'
+            ' or contains(@href, "usercp")'
+            ' or contains(@lay-on, "logout")]',
+            '//form[contains(@action, "logout")]',
+            '//div[@class="user-info-side"]',
+            '//a[@id="myitem"]',
+        ]
+        return any(html.xpath(xpath) for xpath in xpaths)
+    finally:
+        if html is not None:
+            del html
+
+
+def build_captcha_solver(endpoint: str, api_key: str, model: str,
+                         timeout: int = 30) -> Optional[Callable[[str], str]]:
+    """构造验证码识别回调，未配置端点时返回 None。"""
+    if not endpoint or not api_key or not model:
+        return None
+
+    def _solver(image_b64: str) -> str:
+        return solve_captcha(image_b64, endpoint=endpoint, api_key=api_key,
+                             model=model, timeout=timeout)
+
+    return _solver

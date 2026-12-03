@@ -3,6 +3,7 @@ export const MODULES = {
   userdata: "用户数据",
   missing: "缺失种子与未启动辅种",
   mteam: "馒头登录检查",
+  cookie: "Cookie 有效性",
 };
 export const STATES = {
   success: { label: "正常", icon: "mdi-check-circle", color: "success" },
@@ -23,7 +24,8 @@ export const STATES = {
 export const DEFAULTS = {
   enabled: true,
   monitor_enabled: true,
-  monitor_modules: Object.keys(MODULES),
+  // Cookie 续期默认不参与统一监控，需要时在设置里勾选。
+  monitor_modules: Object.keys(MODULES).filter((key) => key !== "cookie"),
   monitor_start: "08:00",
   monitor_end: "23:00",
   monitor_mode: "interval",
@@ -46,6 +48,11 @@ export const DEFAULTS = {
   mteam_site_ids: [],
   mteam_warning_days: 25,
   userdata_stale_days: 2,
+  cookie_login_enabled: false,
+  cookie_login_cron: "0 */4 * * *",
+  cookie_login_headless: true,
+  captcha_base_url: "https://api.minimaxi.com/v1",
+  captcha_model: "MiniMax-M3",
 };
 export function stateInfo(state) {
   return STATES[state] || STATES.unknown;
@@ -110,6 +117,30 @@ export function planSummary(plan = {}) {
     cadence,
   };
 }
+export function normalizeAccounts(accounts) {
+  const list = Array.isArray(accounts) ? accounts : [];
+  return list
+    .filter((item) => item && typeof item === "object")
+    .map((item) => ({
+      domain: String(item.domain || "").trim().toLowerCase(),
+      username: String(item.username || "").trim(),
+      password: String(item.password || ""),
+      two_step: String(item.two_step || ""),
+      enabled: item.enabled !== false,
+    }))
+    .filter((item) => item.domain);
+}
+export function validateAccounts(accounts) {
+  const errors = [];
+  const seen = new Set();
+  for (const account of normalizeAccounts(accounts)) {
+    if (seen.has(account.domain))
+      errors.push(`站点 ${account.domain} 重复配置`);
+    seen.add(account.domain);
+    if (!account.username) errors.push(`站点 ${account.domain} 缺少用户名`);
+  }
+  return errors;
+}
 export function validateSettings(config) {
   const errors = [];
   const clock = (value) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(value));
@@ -151,6 +182,14 @@ export function validateSettings(config) {
   }
   const tag = String(config.cleanup_stalled_tag || "").trim();
   if (!tag || /[,，]/.test(tag)) errors.push("请填写一个完整的辅种标签，不能包含逗号");
+  const cron = String(config.cookie_login_cron || "").trim();
+  if (config.cookie_login_enabled && !cron)
+    errors.push("请填写 Cookie 自动续期的执行周期");
+  else if (cron && cron.split(/\s+/).length !== 5)
+    errors.push("Cookie 自动续期周期需要是 5 段的 Cron 表达式");
+  const captchaUrl = String(config.captcha_base_url || "").trim();
+  if (captchaUrl && !/^https?:\/\//i.test(captchaUrl))
+    errors.push("多模态端点需要以 http:// 或 https:// 开头");
   const rules = String(config.site_conf || "").trim();
   if (rules) {
     try {

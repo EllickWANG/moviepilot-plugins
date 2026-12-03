@@ -1,0 +1,227 @@
+"""站点 Cookie 自动续期：凭证加密、掩码、多模态识别与登录判定。"""
+
+from __future__ import annotations
+
+import base64
+import importlib.util
+import sys
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_module(name: str, relative: str, extra: dict | None = None):
+    """只替换宿主依赖，加载被测模块。"""
+    modules = {}
+    dependencies = {
+        "apscheduler.triggers.cron": {"CronTrigger": Mock()},
+        "fastapi": {"Body": lambda default=None: default},
+        "lxml": {"etree": Mock()},
+        "app.schemas": {"Response": types.SimpleNamespace},
+        "app.core.config": {"settings": types.SimpleNamespace(USER_AGENT="test", PROXY={}, API_TOKEN="test-token-value")},
+        "app.db.site_oper": {"SiteOper": Mock()},
+        "app.db.systemconfig_oper": {"SystemConfigOper": Mock()},
+        "app.helper.downloader": {"DownloaderHelper": Mock()},
+        "app.helper.rss": {"RssHelper": Mock()},
+        "app.helper.sites": {"SitesHelper": Mock()},
+        "app.helper.twofa": {"TwoFactorAuth": Mock()},
+        "app.log": {"logger": Mock()},
+        "app.plugins": {"_PluginBase": Mock()},
+        "app.schemas.types": {"SystemConfigKey": Mock()},
+        "app.utils.crypto": {"CryptoJsUtils": Mock()},
+        "app.utils.http": {"RequestUtils": Mock()},
+        "app.utils.string": {"StringUtils": Mock()},
+        "playwright.sync_api": {"Page": Mock(), "sync_playwright": Mock()},
+    }
+    dependencies.update(extra or {})
+    for name_, attributes in dependencies.items():
+        parts = name_.split(".")
+        for index in range(1, len(parts) + 1):
+            prefix = ".".join(parts[:index])
+            if prefix not in modules:
+                modules[prefix] = types.ModuleType(prefix)
+                modules[prefix].__path__ = []
+                if index > 1:
+                    setattr(modules[".".join(parts[:index - 1])], parts[index - 1], modules[prefix])
+        modules[name_].__dict__.update(attributes)
+    path = ROOT / relative
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    with patch.dict(sys.modules, {**modules, name: module}):
+        spec.loader.exec_module(module)
+    return module
+
+
+class FakeCrypto:
+    """可逆的对称加密替身，验证调用方不会把明文直接落库。"""
+
+    @staticmethod
+    def encrypt(message: bytes, passphrase: bytes) -> bytes:
+        return base64.b64encode(b"ENC:" + passphrase[:4] + b":" + message)
+
+    @staticmethod
+    def decrypt(encrypted, passphrase: bytes) -> bytes:
+        raw = base64.b64decode(encrypted)
+        return raw.split(b":", 2)[2]
+
+
+class FakeStringUtils:
+
+    @staticmethod
+    def get_url_domain(url: str) -> str:
+        host = str(url or "").replace("https://", "").replace("http://", "").split("/")[0]
+        parts = host.split(".")
+        return ".".join(parts[-2:]) if len(parts) >= 2 else host
+
+    @staticmethod
+    def get_base_url(url: str) -> str:
+        host = str(url or "").replace("https://", "").replace("http://", "").split("/")[0]
+        return f"https://{host}"
+
+
+class FakeRequestUtils:
+    """记录请求参数的最小实现。"""
+
+    last = {}
+
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+
+    def post_res(self, url, json=None, **kwargs):
+        FakeRequestUtils.last = {"url": url, "json": json, "kwargs": kwargs}
+        response = Mock()
+        response.status_code = 200
+        response.json.return_value = {"choices": [{"message": {"content": "aB3x"}}]}
+        return response
+
+    def get_res(self, url, **kwargs):
+        response = Mock()
+        response.content = b"\x89PNG-binary"
+        response.status_code = 200
+        response.text = "<html></html>"
+        return response
+
+
+def load_cookie_login():
+    module = load_module(
+        "sitetoolbox_cookie_login",
+        "plugins.v2/sitetoolbox/cookie_login.py",
+        {
+            "app.utils.crypto": {"CryptoJsUtils": FakeCrypto},
+            "app.utils.string": {"StringUtils": FakeStringUtils},
+            "app.utils.http": {"RequestUtils": FakeRequestUtils},
+        },
+    )
+    return module
+
+
+LOGIN = load_cookie_login()
+# 加密工具在真实环境由宿主提供，测试里直接注入替身，避免依赖模块级导入时机。
+LOGIN._crypto = lambda: FakeCrypto
+
+
+class CredentialTest(unittest.TestCase):
+    def test_encrypt_decrypt_roundtrip(self):
+        cipher = LOGIN.encrypt_secret("s3cret-pass")
+        self.assertNotIn("s3cret-pass", cipher)
+        self.assertEqual(LOGIN.decrypt_secret(cipher), "s3cret-pass")
+
+    def test_empty_secret_stays_empty(self):
+        self.assertEqual(LOGIN.encrypt_secret(""), "")
+        self.assertEqual(LOGIN.encrypt_secret(None), "")
+        self.assertEqual(LOGIN.decrypt_secret(""), "")
+
+    def test_mask_secret_hides_middle(self):
+        self.assertEqual(LOGIN.mask_secret("abcdef"), "a****f")
+        self.assertEqual(LOGIN.mask_secret("ab"), "**")
+        self.assertEqual(LOGIN.mask_secret(""), "")
+
+    def test_decrypt_failure_raises_credential_error(self):
+        with patch.object(LOGIN, "_crypto", return_value=Mock(decrypt=Mock(side_effect=ValueError("bad")))):
+            with self.assertRaises(LOGIN.CredentialError):
+                LOGIN.decrypt_secret("garbage")
+
+
+class AccountTest(unittest.TestCase):
+    def test_normalizes_domain_and_keeps_ciphertext(self):
+        accounts = LOGIN.build_accounts([
+            {"domain": "https://Example.club/login", "username": "u", "password": "CIPHER", "two_step": "TWO"},
+        ])
+        self.assertEqual(len(accounts), 1)
+        self.assertEqual(accounts[0]["domain"], "example.club")
+        self.assertEqual(accounts[0]["password"], "CIPHER")
+        self.assertTrue(accounts[0]["enabled"])
+
+    def test_drops_entries_without_domain(self):
+        self.assertEqual(LOGIN.build_accounts([{"username": "u"}]), [])
+        self.assertEqual(LOGIN.build_accounts("not-a-list"), [])
+        self.assertEqual(LOGIN.build_accounts(None), [])
+
+    def test_mask_accounts_never_exposes_secrets(self):
+        masked = LOGIN.mask_accounts([
+            {"domain": "a.club", "username": "u", "password": "CIPHER", "two_step": "TWO"},
+        ])
+        self.assertTrue(masked[0]["has_password"])
+        self.assertTrue(masked[0]["has_two_step"])
+        self.assertNotIn("CIPHER", str(masked))
+        self.assertNotIn("TWO", str(masked))
+
+
+class CaptchaTest(unittest.TestCase):
+    def test_sends_image_as_data_url_and_cleans_result(self):
+        result = LOGIN.solve_captcha("QUJD", "https://api.example.com/v1", "key", "vision-model")
+        self.assertEqual(result, "aB3x")
+        payload = FakeRequestUtils.last["json"]
+        self.assertEqual(payload["model"], "vision-model")
+        content = payload["messages"][0]["content"]
+        image_part = next(part for part in content if part["type"] == "image_url")
+        self.assertTrue(image_part["image_url"]["url"].startswith("data:image/png;base64,"))
+        self.assertIn("/chat/completions", FakeRequestUtils.last["url"])
+
+    def test_strips_explanatory_text_from_model_reply(self):
+        response = Mock()
+        response.status_code = 200
+        response.json.return_value = {"choices": [{"message": {"content": "验证码是: x7K2 \n"}}]}
+        with patch.object(FakeRequestUtils, "post_res", return_value=response):
+            self.assertEqual(LOGIN.solve_captcha("QUJD", "https://e.com", "k", "m"), "x7K2")
+
+    def test_requires_full_configuration(self):
+        with self.assertRaises(LOGIN.CaptchaError):
+            LOGIN.solve_captcha("QUJD", "", "key", "model")
+        with self.assertRaises(LOGIN.CaptchaError):
+            LOGIN.solve_captcha("", "https://e.com", "key", "model")
+
+    def test_solver_builder_requires_all_parts(self):
+        self.assertIsNone(LOGIN.build_captcha_solver("", "k", "m"))
+        self.assertIsNone(LOGIN.build_captcha_solver("https://e.com", "", "m"))
+        self.assertIsNotNone(LOGIN.build_captcha_solver("https://e.com", "k", "m"))
+
+
+class LoggedInTest(unittest.TestCase):
+    def test_detects_login_state_by_page_markers(self):
+        html = Mock()
+        html.xpath = lambda expr: ["logout"] if "logout" in expr else []
+        with patch.object(LOGIN.etree, "HTML", return_value=html):
+            self.assertTrue(LOGIN._is_logged_in("<html></html>"))
+
+    def test_password_input_means_not_logged_in(self):
+        html = Mock()
+
+        def xpath(expr):
+            return ["pw"] if "password" in expr else ["logout"]
+
+        html.xpath = xpath
+        with patch.object(LOGIN.etree, "HTML", return_value=html):
+            self.assertFalse(LOGIN._is_logged_in("<html></html>"))
+
+
+class LoginPageTest(unittest.TestCase):
+    def test_rejects_incomplete_parameters(self):
+        cookie, ua, message = LOGIN.login_site("", "user", "pass")
+        self.assertIsNone(cookie)
+        self.assertIn("缺少站点地址", message)
+

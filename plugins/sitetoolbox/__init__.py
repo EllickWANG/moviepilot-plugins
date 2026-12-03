@@ -32,6 +32,14 @@ from app.schemas.types import SystemConfigKey
 from app.utils.http import RequestUtils
 from app.utils.string import StringUtils
 
+from .cookie_login import (
+    build_accounts,
+    build_captcha_solver,
+    decrypt_secret,
+    encrypt_secret,
+    login_site,
+    mask_accounts,
+)
 from .direct_downloader import direct_downloader
 from .stalled_crossseed import is_stalled_crossseed
 from .monitor import MODULES, classify as classify_monitor, is_due, next_run, normalize_plan, observe
@@ -41,7 +49,7 @@ class sitetoolbox(_PluginBase):
     plugin_name = "站点工具箱"
     plugin_desc = "站点诊断与维护工作台，统一监控计划及连续异常确认，支持 RSS、用户数据、缺失种子和馒头登录检查。"
     plugin_icon = "mdi-toolbox"
-    plugin_version = "1.5.1"
+    plugin_version = "1.6.0"
     plugin_author = "Ellick"
     plugin_order = 40
     auth_level = 1
@@ -79,6 +87,17 @@ class sitetoolbox(_PluginBase):
     _rss_auto_cron = "0 8 * * *"
     _rss_failure_days = 3
     _latest_mteam_login_check: Dict[str, Any] = {}
+    # 站点账号与 Cookie 自动续期
+    _site_accounts: List[Dict[str, Any]] = []
+    _cookie_login_enabled = False
+    _cookie_login_cron = "0 */4 * * *"
+    _cookie_login_headless = True
+    _captcha_base_url = "https://api.minimaxi.com/v1"
+    _captcha_api_key = ""
+    # 默认用 MiniMax-M3：支持关闭思考，识别快且不会把预算耗在推理上；
+    # M3.1-Flash 强制思考，正文容易被推理截断。
+    _captcha_model = "MiniMax-M3"
+    _latest_cookie_results: List[Dict[str, Any]] = []
 
     _patched = False
     _originals: dict[tuple[type, str], Any] = {}
@@ -154,6 +173,20 @@ class sitetoolbox(_PluginBase):
             if isinstance(config.get("latest_mteam_login_check"), dict)
             else {}
         )
+        # 账号与多模态密钥存插件数据而非插件配置：配置会随前端读取后整体回写，
+        # 放进配置等于把密文和密钥送到浏览器。
+        self._site_accounts = build_accounts(self.get_data("site_accounts"))
+        self._cookie_login_enabled = _to_bool(config.get("cookie_login_enabled"), False)
+        self._cookie_login_cron = _validated_cron(config.get("cookie_login_cron"), "0 */4 * * *")
+        self._cookie_login_headless = _to_bool(config.get("cookie_login_headless"), True)
+        self._captcha_base_url = str(config.get("captcha_base_url") or "https://api.minimaxi.com/v1").strip()
+        self._captcha_api_key = str(self.get_data("captcha_api_key") or "").strip()
+        self._captcha_model = str(config.get("captcha_model") or "MiniMax-M3").strip()
+        self._latest_cookie_results = (
+            config.get("latest_cookie_results")
+            if isinstance(config.get("latest_cookie_results"), list)
+            else []
+        )
         self.__class__._enabled = self._enabled
         self.__class__._site_ids = self._site_ids
         self.__class__._timeout = self._timeout
@@ -186,6 +219,14 @@ class sitetoolbox(_PluginBase):
         self.__class__._rss_auto_cron = self._rss_auto_cron
         self.__class__._rss_failure_days = self._rss_failure_days
         self.__class__._latest_mteam_login_check = self._latest_mteam_login_check
+        self.__class__._site_accounts = self._site_accounts
+        self.__class__._cookie_login_enabled = self._cookie_login_enabled
+        self.__class__._cookie_login_cron = self._cookie_login_cron
+        self.__class__._cookie_login_headless = self._cookie_login_headless
+        self.__class__._captcha_base_url = self._captcha_base_url
+        self.__class__._captcha_api_key = self._captcha_api_key
+        self.__class__._captcha_model = self._captcha_model
+        self.__class__._latest_cookie_results = self._latest_cookie_results
         self.__class__._site_rules = _parse_site_config(self._site_conf)
         self.__class__._userdata_rules = [
             {"domain": rule.get("domain"), "config": rule.get("userdata")}
@@ -223,16 +264,61 @@ class sitetoolbox(_PluginBase):
         return []
 
     def get_service(self) -> List[Dict[str, Any]]:
-        if not self._enabled or not self._monitor_plan["monitor_enabled"] or not self._monitor_plan["monitor_modules"]:
-            return []
+        services = []
         # 统一入口按分钟检查计划，执行时段、跨午夜和定点时间都由同一份配置判定。
-        return [{
-            "id": "sitetoolbox_monitor",
-            "name": "站点工具箱统一监控",
-            "trigger": CronTrigger.from_crontab("* * * * *"),
-            "func": self.run_scheduled_monitor,
-            "kwargs": {},
-        }]
+        if (self._enabled and self._monitor_plan["monitor_enabled"]
+                and self._monitor_plan["monitor_modules"]):
+            services.append({
+                "id": "sitetoolbox_monitor",
+                "name": "站点工具箱统一监控",
+                "trigger": CronTrigger.from_crontab("* * * * *"),
+                "func": self.run_scheduled_monitor,
+                "kwargs": {},
+            })
+        # Cookie 自动续期独立于统一监控计划：关闭统一监控或清空检测模块都不影响续期，
+        # 否则用户关掉定时检测会连带停掉 Cookie 续期，与设置说明不符。
+        if self._enabled and self._cookie_login_enabled and self._cookie_login_cron:
+            # 非法 Cron 会让 from_crontab 抛异常，宿主按插件粒度捕获异常后
+            # 会清空该插件的全部服务，导致统一监控一起停掉。
+            # 这里单独兜底，续期任务注册失败不影响其它服务。
+            try:
+                trigger = CronTrigger.from_crontab(self._cookie_login_cron)
+            except Exception as err:
+                logger.error(f"[站点工具箱] Cookie 自动续期周期无效：{self._cookie_login_cron}（{err}）")
+                return services
+            services.append({
+                "id": "sitetoolbox_cookie_login",
+                "name": "站点 Cookie 自动续期",
+                "trigger": trigger,
+                "func": self.run_scheduled_cookie_login,
+                "kwargs": {},
+            })
+        return services
+
+    def run_scheduled_cookie_login(self):
+        """定时检查站点 Cookie，失效的用已保存账号自动重新登录。"""
+        if not self._cookie_login_enabled or not self._site_accounts:
+            return
+        if not self._monitor_run_lock.acquire(blocking=False):
+            logger.info("[站点工具箱] 检测正在运行，跳过本次 Cookie 续期")
+            return
+        try:
+            # 沿用配置范围内的站点，与统一监控保持一致，避免探测无关站点。
+            site_ids = self._site_ids or None
+            results = _check_and_relogin_sites(site_ids, timeout=self._timeout,
+                                              relogin_timeout=max(self._timeout, 60))
+            self._save_cookie_results(results)
+            relogin = sum(1 for item in results if item.get("message", "").startswith("已重新登录"))
+            failed = sum(1 for item in results if item.get("state") == "error")
+            if relogin or failed:
+                self.systemmessage.put(
+                    f"站点 Cookie 续期完成：重新登录 {relogin} 个，失败 {failed} 个",
+                    title=self.plugin_name
+                )
+        except Exception as err:
+            logger.error(f"[站点工具箱] Cookie 续期失败：{err}")
+        finally:
+            self._monitor_run_lock.release()
 
     def run_scheduled_monitor(self):
         now = datetime.now()
@@ -291,6 +377,38 @@ class sitetoolbox(_PluginBase):
             },
             {"path": "/probe/mteam/{site_id}", "endpoint": _api_probe_mteam,
              "methods": ["GET"], "auth": "bear", "summary": "馒头 DNS 与认证访问链路诊断"},
+            {
+                "path": "/accounts",
+                "endpoint": _api_site_accounts,
+                "methods": ["GET"],
+                "auth": "bear",
+                "summary": "站点账号列表",
+                "description": "返回站点账号列表，密码与二步密钥只返回是否已配置，不返回明文或密文。",
+            },
+            {
+                "path": "/accounts",
+                "endpoint": _api_save_site_accounts,
+                "methods": ["POST"],
+                "auth": "bear",
+                "summary": "保存站点账号",
+                "description": "保存站点账号，密码与二步密钥加密后存储。留空表示保持原值不变。",
+            },
+            {
+                "path": "/cookie/check",
+                "endpoint": _api_check_cookie,
+                "methods": ["POST"],
+                "auth": "bear",
+                "summary": "检查站点 Cookie",
+                "description": "检查所选站点的 Cookie 是否有效，失效的用已保存账号自动重新登录并写回。",
+            },
+            {
+                "path": "/captcha/config",
+                "endpoint": _api_save_captcha_config,
+                "methods": ["POST"],
+                "auth": "bear",
+                "summary": "保存多模态验证码配置",
+                "description": "保存验证码识别用的多模态端点、模型与密钥，密钥加密存放且不回传。",
+            },
             {
                 "path": "/probe/indexer/{site_id}",
                 "endpoint": _api_probe_indexer,
@@ -412,6 +530,12 @@ class sitetoolbox(_PluginBase):
             "rss_auto_cron": self._rss_auto_cron,
             "rss_failure_days": self._rss_failure_days,
             "latest_mteam_login_check": self._latest_mteam_login_check,
+            "cookie_login_enabled": self._cookie_login_enabled,
+            "cookie_login_cron": self._cookie_login_cron,
+            "cookie_login_headless": self._cookie_login_headless,
+            "captcha_base_url": self._captcha_base_url,
+            "captcha_model": self._captcha_model,
+            "latest_cookie_results": self._latest_cookie_results,
         }
         payload.update(self._monitor_plan)
         payload.update(overrides)
@@ -483,6 +607,9 @@ class sitetoolbox(_PluginBase):
                         result = _build_mteam_login_check(mteam_ids, self._mteam_warning_days)
                         self._save_mteam_login_check(result, site_ids=mteam_ids)
                         results = [row for row in result["items"] if row.get("site_id") in mteam_ids]
+                    elif module == "cookie":
+                        results = _check_and_relogin_sites(ids, timeout=self._timeout)
+                        self._save_cookie_results(results)
                     else:
                         if not self._cleanup_downloader_names:
                             run["steps"].append({"module": module, "state": "skipped", "message": "未选择下载器"})
@@ -614,6 +741,33 @@ class sitetoolbox(_PluginBase):
         self.__class__._latest_mteam_login_check = result
         self.update_config(self._config_payload(latest_mteam_login_check=result))
         return observed
+
+    def _save_cookie_results(self, results: List[Dict[str, Any]]):
+        results = self._record_monitor_results("cookie", results)
+        ids = {item.get("site_id") for item in results}
+        results += [row for row in self._latest_cookie_results if row.get("site_id") not in ids]
+        self._latest_cookie_results = results
+        self.__class__._latest_cookie_results = results
+        self.update_config(self._config_payload(latest_cookie_results=results))
+        return results
+
+    def _save_site_accounts(self, accounts: List[Dict[str, Any]]):
+        """保存站点账号，密码与二步密钥加密后落库。
+
+        加密放在存储层而非调用层，确保任何写入路径都不会落明文；
+        已加密的值不会二次加密。
+        """
+        stored = []
+        for account in build_accounts(accounts):
+            stored.append({
+                **account,
+                "password": _encrypt_if_plain(account.get("password")),
+                "two_step": _encrypt_if_plain(account.get("two_step")),
+            })
+        self._site_accounts = stored
+        self.__class__._site_accounts = self._site_accounts
+        self.save_data("site_accounts", self._site_accounts)
+        return self._site_accounts
 
     def _set_job_state(self, key: str, name: str, status: str, message: str = "",
                        started_at: Optional[str] = None, finished_at: Optional[str] = None):
@@ -1073,6 +1227,7 @@ def _api_overview() -> schemas.Response:
     rss = {row.get("site_id"): row for row in plugin._latest_results}
     userdata = {row.get("site_id"): row for row in plugin._latest_userdata_results}
     mteam = {row.get("site_id"): row for row in plugin._latest_mteam_login_check.get("items", [])}
+    cookie = {row.get("site_id"): row for row in plugin._latest_cookie_results}
     rows = []
     for site in SiteOper().list_order_by_pri():
         if not site or not site.id:
@@ -1081,6 +1236,8 @@ def _api_overview() -> schemas.Response:
                   "userdata": _view_monitor_result(userdata.get(site.id), threshold, plugin._latest_userdata_checked_at)}
         if _is_mteam_site(site):
             checks["mteam"] = _view_monitor_result(mteam.get(site.id), threshold)
+        if "cookie" in plugin._monitor_plan["monitor_modules"]:
+            checks["cookie"] = _view_monitor_result(cookie.get(site.id), threshold)
         active_checks = [item for module, item in checks.items() if module in plugin._monitor_plan["monitor_modules"]]
         states = {item["state"] for item in active_checks}
         overall = next((state for state in ("offline", "error", "warning", "pending", "success") if state in states), "unknown")
@@ -1836,6 +1993,314 @@ def _api_check_mteam_login(payload: Optional[dict] = Body(default=None)) -> sche
 
     return plugin._start_background_job("mteam_login_check", "馒头登录检查", worker)
 
+
+def _validated_cron(value: Any, fallback: str) -> str:
+    """校验 Cron 表达式，非法时回退到默认值。
+
+    宿主的插件服务注册按插件粒度捕获异常，一旦 Cron 非法会导致该插件
+    全部服务被清空，因此这里提前校验并回退，避免连累统一监控。
+    """
+    cron = str(value or "").strip() or fallback
+    try:
+        CronTrigger.from_crontab(cron)
+    except Exception as err:
+        logger.error(f"[站点工具箱] Cron 表达式无效，已回退默认值：{cron}（{err}）")
+        return fallback
+    return cron
+
+def _encrypt_if_plain(value: Optional[str]) -> str:
+    """明文凭证加密后返回，已加密的值原样保留，避免二次加密。"""
+    if not value:
+        return ""
+    # 密文是 CryptoJS 兼容的 base64，固定以 Salted__ 开头。
+    if str(value).startswith("U2FsdGVk"):
+        return str(value)
+    return encrypt_secret(value)
+
+def _site_login_url(site: Any) -> str:
+    """推导站点登录地址，优先使用登录页，其次用站点首页。"""
+    url = str(getattr(site, "url", "") or "").strip()
+    if not url:
+        return ""
+    if "login" in url.lower():
+        return url
+    return url.rstrip("/") + "/login.php"
+
+
+def _check_site_cookie(site: Any, timeout: int = 20) -> Dict[str, Any]:
+    """检查站点 Cookie 是否仍然有效。
+
+    只判断登录态，不做任何写入。Cloudflare 挑战与网络故障分开报告，
+    避免把被挑战的站点误判为 Cookie 失效而触发反复重登。
+    """
+    from app.helper.cloudflare import under_challenge
+    from app.utils.site import SiteUtils
+
+    site_id = getattr(site, "id", None)
+    name = getattr(site, "name", "") or ""
+    domain = getattr(site, "domain", "") or ""
+    base = {"site_id": site_id, "site_name": name, "domain": domain}
+    cookie = getattr(site, "cookie", "") or ""
+    if not cookie:
+        # 站点还没登录过：需要续期，但属于待处理而非已确认异常，
+        # 因此用 pending 而不是 warning，后者会计入连续异常天数。
+        return {**base, "state": "pending", "message": "未配置 Cookie", "needs_login": True}
+    ua = getattr(site, "ua", "") or settings.USER_AGENT
+    proxies = settings.PROXY if getattr(site, "proxy", None) else None
+    try:
+        response = RequestUtils(cookies=cookie, ua=ua, proxies=proxies, timeout=timeout).get_res(
+            url=getattr(site, "url", "")
+        )
+    except Exception as err:
+        return {**base, "state": "error", "message": f"请求站点失败：{err}"}
+    if response is None:
+        return {**base, "state": "offline", "message": "无法打开站点"}
+    if response.status_code not in (200, 500, 403):
+        return {**base, "state": "error", "message": f"状态码：{response.status_code}"}
+    content = response.text or ""
+    if under_challenge(content):
+        return {**base, "state": "warning", "message": "站点处于 Cloudflare 验证中，无法判定登录态"}
+    if not SiteUtils.is_logged_in(content):
+        return {**base, "state": "error", "message": "Cookie 已失效", "needs_login": True}
+    return {**base, "state": "success", "message": "Cookie 有效"}
+
+
+def _relogin_site(site: Any, account: Dict[str, Any], timeout: int = 60,
+                  captcha_solver=None) -> Dict[str, Any]:
+    """用保存的账号重新登录站点并写回 Cookie 与 UA。
+
+    :param site: 站点对象
+    :param account: 站点账号，密码与二步密钥为密文
+    :param timeout: 超时时间，单位秒
+    :param captcha_solver: 验证码识别回调
+    :return: 结果字典
+    """
+    site_id = getattr(site, "id", None)
+    name = getattr(site, "name", "") or ""
+    domain = getattr(site, "domain", "") or ""
+    base = {"site_id": site_id, "site_name": name, "domain": domain}
+    try:
+        password = decrypt_secret(account.get("password"))
+        two_step = decrypt_secret(account.get("two_step"))
+    except Exception as err:
+        return {**base, "state": "error", "message": f"凭证读取失败：{err}"}
+    if not password:
+        return {**base, "state": "error", "message": "未配置站点密码"}
+    login_url = _site_login_url(site)
+    if not login_url:
+        return {**base, "state": "error", "message": "缺少站点地址"}
+    proxies = settings.PROXY_SERVER if getattr(site, "proxy", None) else None
+    plugin = sitetoolbox._instance
+    headless = True if plugin is None else bool(getattr(plugin, "_cookie_login_headless", True))
+    try:
+        cookie, ua, message = login_site(
+            url=login_url,
+            username=account.get("username") or "",
+            password=password,
+            two_step_code=two_step or None,
+            proxies=proxies,
+            timeout=timeout,
+            headless=headless,
+            captcha_solver=captcha_solver,
+        )
+    except Exception as err:
+        logger.error(f"[站点工具箱] 站点重新登录失败：{err}")
+        return {**base, "state": "error", "message": f"重新登录失败：{err}"}
+    if not cookie:
+        return {**base, "state": "error", "message": message or "重新登录失败"}
+    try:
+        SiteOper().update(site_id, {"cookie": cookie, "ua": ua or settings.USER_AGENT})
+    except Exception as err:
+        return {**base, "state": "error", "message": f"写回 Cookie 失败：{err}"}
+    return {**base, "state": "success", "message": "已重新登录并更新 Cookie"}
+
+
+def _match_account(accounts: Dict[str, Dict[str, Any]], domain: str) -> Optional[Dict[str, Any]]:
+    """按域名查找站点账号。
+
+    账号域名由用户填写，可能带子域或协议；站点表里存的是主域名。
+    先做精确匹配，再退回到子域后缀匹配，避免 kp.m-team.cc 这类站点匹配不到 m-team.cc。
+    """
+    key = str(domain or "").strip().lower()
+    if not key:
+        return None
+    if key in accounts:
+        return accounts[key]
+    for candidate, account in accounts.items():
+        if key.endswith("." + candidate) or candidate.endswith("." + key):
+            return account
+    return None
+
+
+def _relogin_backoff_days() -> int:
+    """登录失败后的退避天数。"""
+    return 1
+
+
+def _in_relogin_backoff(plugin, site_id: Any) -> bool:
+    """判断站点是否处于登录失败退避期内。
+
+    连续失败达到阈值后暂停尝试，避免反复登录触发站点风控。
+    """
+    if not plugin:
+        return False
+    record = (plugin.get_data("cookie_relogin_backoff") or {}).get(str(site_id))
+    if not isinstance(record, dict):
+        return False
+    failures = int(record.get("failures") or 0)
+    if failures < 2:
+        return False
+    last = float(record.get("last_at") or 0)
+    if not last:
+        return False
+    return (time.time() - last) < _relogin_backoff_days() * 86400
+
+
+def _record_relogin_attempt(plugin, site_id: Any, success: bool) -> None:
+    """记录一次登录尝试结果，用于退避判断。"""
+    if not plugin:
+        return
+    records = plugin.get_data("cookie_relogin_backoff") or {}
+    records = records if isinstance(records, dict) else {}
+    key = str(site_id)
+    if success:
+        records.pop(key, None)
+    else:
+        previous = records.get(key) if isinstance(records.get(key), dict) else {}
+        failures = int(previous.get("failures") or 0) + 1
+        records[key] = {"failures": failures, "last_at": time.time()}
+    plugin.save_data("cookie_relogin_backoff", records)
+
+def _check_and_relogin_sites(site_ids: Optional[List[int]] = None, timeout: int = 20,
+                             relogin_timeout: int = 60) -> List[Dict[str, Any]]:
+    """检查所选站点的 Cookie，失效的用保存的账号自动重新登录。"""
+    plugin = sitetoolbox._instance
+    accounts = {str(account.get("domain") or "").lower(): account
+                for account in (getattr(plugin, "_site_accounts", None) or [])}
+    captcha_solver = None
+    if plugin is not None:
+        captcha_solver = build_captcha_solver(
+            endpoint=getattr(plugin, "_captcha_base_url", ""),
+            api_key=getattr(plugin, "_captcha_api_key", ""),
+            model=getattr(plugin, "_captcha_model", ""),
+            timeout=relogin_timeout,
+        )
+    selected = set(_int_list(site_ids))
+    results = []
+    for site in SiteOper().list_order_by_pri():
+        if not site or not site.id or (selected and site.id not in selected):
+            continue
+        if getattr(site, "public", None):
+            continue
+        check = _check_site_cookie(site, timeout=timeout)
+        # 只有明确判定登录态失效才续期；Cloudflare 验证中、网络故障等不做重登尝试。
+        if not check.get("needs_login"):
+            results.append(check)
+            continue
+        account = _match_account(accounts, StringUtils.get_url_domain(getattr(site, "domain", "") or ""))
+        if not account or not account.get("enabled", True):
+            reason = "未配置账号" if not account else "账号已停用"
+            results.append({**check, "message": f"{check.get('message')}，{reason}"})
+            continue
+        # 连续失败的站点进入退避，避免每次巡检都重复登录触发站点风控。
+        if _in_relogin_backoff(plugin, site.id):
+            results.append({**check, "state": "pending",
+                            "message": f"{check.get('message')}，登录失败退避中"})
+            continue
+        result = _relogin_site(site, account, timeout=relogin_timeout, captcha_solver=captcha_solver)
+        _record_relogin_attempt(plugin, site.id, result.get("state") == "success")
+        results.append(result)
+    return results
+
+def _api_site_accounts() -> schemas.Response:
+    """返回站点账号列表，密码与二步密钥只暴露是否已配置。"""
+    plugin = sitetoolbox._instance
+    if not plugin:
+        return schemas.Response(success=False, message="插件未初始化")
+    return schemas.Response(success=True, data={"accounts": mask_accounts(plugin._site_accounts)})
+
+
+def _api_save_site_accounts(payload: Optional[dict] = Body(default=None)) -> schemas.Response:
+    """保存站点账号，密码与二步密钥加密后存储。
+
+    密码留空表示保持原值不变，避免前端只改用户名时清空已存密码。
+    """
+    plugin = sitetoolbox._instance
+    if not plugin:
+        return schemas.Response(success=False, message="插件未初始化")
+    payload = payload or {}
+    incoming = payload.get("accounts")
+    if not isinstance(incoming, list):
+        return schemas.Response(success=False, message="账号数据格式无效")
+    existing = {str(account.get("domain") or "").lower(): account for account in plugin._site_accounts}
+    accounts = []
+    for item in incoming:
+        if not isinstance(item, dict):
+            continue
+        domain = StringUtils.get_url_domain(str(item.get("domain") or "")).lower()
+        if not domain:
+            continue
+        previous = existing.get(domain, {})
+        password = str(item.get("password") or "").strip()
+        two_step = str(item.get("two_step") or "").strip()
+        accounts.append({
+            "domain": domain,
+            "username": str(item.get("username") or "").strip(),
+            # 留空时沿用原密文，避免误清空；加密统一由存储层处理。
+            "password": password if password else previous.get("password", ""),
+            "two_step": two_step if two_step else previous.get("two_step", ""),
+            "enabled": bool(item.get("enabled", True)),
+        })
+    saved = plugin._save_site_accounts(accounts)
+    return schemas.Response(success=True, message=f"已保存 {len(saved)} 个站点账号",
+                            data={"accounts": mask_accounts(saved)})
+
+
+def _api_save_captcha_config(payload: Optional[dict] = Body(default=None)) -> schemas.Response:
+    """保存多模态验证码识别端点配置。
+
+    API Key 存插件数据而非插件配置，避免随配置读取流向浏览器。
+    """
+    plugin = sitetoolbox._instance
+    if not plugin:
+        return schemas.Response(success=False, message="插件未初始化")
+    payload = payload or {}
+    api_key = str(payload.get("api_key") or "").strip()
+    if api_key:
+        plugin.save_data("captcha_api_key", api_key)
+        # 必须同时更新实例属性：读取验证码识别配置用的是实例属性，
+        # 只改类属性会被实例字典遮蔽，导致保存后仍然识别不了验证码。
+        plugin._captcha_api_key = api_key
+        plugin.__class__._captcha_api_key = api_key
+    return schemas.Response(success=True, message="多模态配置已保存",
+                            data={"has_api_key": bool(plugin._captcha_api_key),
+                                  "base_url": plugin._captcha_base_url,
+                                  "model": plugin._captcha_model})
+
+def _api_check_cookie(payload: Optional[dict] = Body(default=None)) -> schemas.Response:
+    """检查站点 Cookie，失效的自动重新登录。"""
+    plugin = sitetoolbox._instance
+    if not plugin:
+        return schemas.Response(success=False, message="插件未初始化")
+    site_ids = _selected_site_ids(plugin, payload)
+    if not site_ids:
+        return schemas.Response(success=False, message="请选择需要检查的站点")
+    def worker() -> str:
+        # 与定时续期、统一监控共用同一把锁，避免对同一站点并发登录。
+        # 锁在后台线程内获取，任务若因已在运行而未启动，这里也不会遗留锁。
+        if not plugin._monitor_run_lock.acquire(blocking=False):
+            return "已有检测正在运行，跳过本次 Cookie 检查"
+        try:
+            results = _check_and_relogin_sites(site_ids, timeout=plugin._timeout,
+                                              relogin_timeout=max(plugin._timeout, 60))
+            plugin._save_cookie_results(results)
+            relogin = sum(1 for item in results if item.get("message", "").startswith("已重新登录"))
+            failed = sum(1 for item in results if item.get("state") == "error")
+            return f"Cookie 检查完成：检查 {len(results)} 个站点，重新登录 {relogin} 个，失败 {failed} 个"
+        finally:
+            plugin._monitor_run_lock.release()
+
+    return plugin._start_background_job("cookie_check", "站点 Cookie 检查", worker)
 
 def _build_mteam_login_check(site_ids: Optional[List[int]] = None, warning_days: int = 25) -> Dict[str, Any]:
     selected_ids = set(_int_list(site_ids))
