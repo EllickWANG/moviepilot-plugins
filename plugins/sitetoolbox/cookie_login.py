@@ -72,6 +72,147 @@ LOGIN_XPATH = {
     ],
 }
 
+# 登录态标志，顺序与核心 SiteUtils.is_logged_in 保持一致。
+LOGIN_MARKER_XPATHS = (
+    '//a[contains(@href, "logout")'
+    ' or contains(@data-url, "logout")'
+    ' or contains(@href, "mybonus")'
+    ' or contains(@onclick, "logout")'
+    ' or contains(@href, "usercp")'
+    ' or contains(@lay-on, "logout")]',
+    '//form[contains(@action, "logout")]',
+    '//div[@class="user-info-side"]',
+    '//a[@id="myitem"]',
+)
+
+# 日志统一前缀，便于在 MoviePilot 日志里按事件名检索。
+LOG_TAG = "[站点工具箱][Cookie续期]"
+
+# 页面文本命中这些关键词时，给出疑似拒绝原因。
+REJECTION_HINTS = (
+    ("密码", "密码错误或已失效"),
+    ("用户名", "账号或用户名不符"),
+    ("验证码", "验证码相关拒绝"),
+    ("人机验证", "站点要求人机验证"),
+    ("Just a moment", "Cloudflare 挑战页"),
+    ("Checking your browser", "Cloudflare 挑战页"),
+    ("两步骤", "需要二步验证"),
+    ("两步", "需要二步验证"),
+    ("动态码", "需要二步验证"),
+    ("封禁", "账号或 IP 被封禁"),
+    ("禁止访问", "访问被拒绝"),
+    ("登录次数", "触发登录频率限制"),
+)
+
+
+def log_event(event: str, level: str = "info", **fields: Any) -> None:
+    """输出一行结构化日志。
+
+    字段以 | 分隔的 key=value 形式追加，方便按事件名检索与比对。
+    只允许传入非敏感信息：口令、Cookie 值与二步密钥一律不记录，
+    口令仅记录长度与短指纹，用于核对保存的凭证是否与预期一致。
+    """
+    detail = " | ".join(f"{key}={value}" for key, value in fields.items()
+                       if value is not None and value != "")
+    text = f"{LOG_TAG} {event}"
+    if detail:
+        text = f"{text} | {detail}"
+    try:
+        if level == "error":
+            logger.error(text)
+        elif level in ("warning", "warn"):
+            logger.warning(text)
+        else:
+            logger.info(text)
+    except Exception:
+        # 日志本身出问题不能影响登录主流程。
+        pass
+
+
+def secret_fingerprint(secret: Optional[str]) -> str:
+    """给出秘密的短指纹，用于核对已保存凭证而不暴露明文。
+
+    指纹混入宿主 API Token 派生值，日志单独泄漏也无法据此离线爆破口令。
+    """
+    if not secret:
+        return ""
+    material = _passphrase() + b"|" + str(secret).encode("utf-8")
+    return hashlib.sha256(material).hexdigest()[:8]
+
+
+def _page_title(html_text: str) -> str:
+    """读取页面标题，失败时返回空串；日志辅助函数不允许抛错。"""
+    try:
+        html = etree.HTML(html_text or "")
+        if html is None:
+            return ""
+        nodes = html.xpath("//title/text()")
+        if not isinstance(nodes, (list, tuple)) or not nodes:
+            return ""
+        return re.sub(r"\s+", " ", str(nodes[0])).strip()
+    except Exception:
+        return ""
+
+
+def _visible_text(html_text: str, limit: int = 400) -> str:
+    """提取页面可见文本摘要，用于还原站点给出的拒绝原因。"""
+    try:
+        html = etree.HTML(html_text or "")
+        if html is None:
+            return ""
+        nodes = html.xpath("//text()[not(ancestor::script) and not(ancestor::style)]")
+        if not isinstance(nodes, (list, tuple)):
+            return ""
+        text = re.sub(r"\s+", " ", " ".join(str(node) for node in nodes)).strip()
+        return text[:limit] + ("…" if len(text) > limit else "")
+    except Exception:
+        return ""
+
+
+def _input_summary(html_text: str, limit: int = 20) -> List[str]:
+    """列出登录页的输入控件名称，定位“找不到输入框”的真实原因。"""
+    try:
+        html = etree.HTML(html_text or "")
+        if html is None:
+            return []
+        nodes = html.xpath("//input")
+        if not isinstance(nodes, (list, tuple)):
+            return []
+        summary = []
+        for node in nodes[:limit]:
+            name = node.get("name") or node.get("id") or node.get("placeholder") or ""
+            summary.append(f"{node.get('type') or 'text'}:{name}")
+        return summary
+    except Exception:
+        return []
+
+
+def _login_markers(html_text: str) -> Dict[str, Any]:
+    """逐条记录登录态标志的命中情况。"""
+    try:
+        html = etree.HTML(html_text or "")
+        if html is None:
+            return {}
+        markers: Dict[str, Any] = {}
+        for index, xpath in enumerate(LOGIN_MARKER_XPATHS, start=1):
+            markers[f"标志{index}"] = bool(html.xpath(xpath))
+        markers["仍有密码框"] = bool(html.xpath("//input[@type='password']"))
+        return markers
+    except Exception:
+        return {}
+
+
+def _rejection_hints(text: str) -> List[str]:
+    """从页面文本里识别常见的拒绝原因关键词。"""
+    if not text:
+        return []
+    lowered = str(text).lower()
+    hints: List[str] = []
+    for keyword, hint in REJECTION_HINTS:
+        if keyword.lower() in lowered and hint not in hints:
+            hints.append(hint)
+    return hints[:5]
+
 
 class CredentialError(Exception):
     """凭证缺失或无法解密。"""
@@ -119,6 +260,8 @@ def _launch_browser(playwright, browser_type: str, headless: bool):
     """优先使用插件内对应架构的 Chromium headless shell。"""
     browser = playwright[browser_type]
     if browser_type != "chromium" or not headless or platform.system() != "Linux":
+        log_event("使用系统浏览器", 浏览器=browser_type, 无头模式=headless,
+                  系统=platform.system(), 架构=platform.machine())
         return browser.launch(headless=headless)
     arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine())
     if not arch:
@@ -139,6 +282,7 @@ def _launch_browser(playwright, browser_type: str, headless: bool):
                         raise RuntimeError("浏览器压缩包包含非法路径")
                 bundle.extractall(target)
         executable.chmod(executable.stat().st_mode | 0o111)
+    log_event("使用内置浏览器", 浏览器=browser_type, 架构=arch, 可执行文件=str(executable))
     return browser.launch(headless=True, executable_path=str(executable))
 
 
@@ -415,25 +559,47 @@ def login_site(url: str, username: str, password: str,
     :return: (cookie, ua, message)
     """
     if not url or not username or not password:
+        log_event("登录参数缺失", level="error", 地址=url or "无", 用户名=username or "无",
+                  口令长度=len(password or ""))
         return None, None, "缺少站点地址、用户名或密码"
+
+    log_event("登录开始", 域名=StringUtils.get_url_domain(url), 地址=url, 用户名=username,
+              口令长度=len(password or ""), 口令指纹=secret_fingerprint(password),
+              二步验证="已配置" if two_step_code else "未配置", 无头模式=headless,
+              超时秒=timeout, 代理="启用" if proxies else "未启用",
+              验证码识别="可用" if captcha_solver else "未配置")
 
     def _page_handler(page) -> Tuple[Optional[str], Optional[str], str]:
         html_text = page.content()
         if not html_text:
+            log_event("登录页源码为空", level="error", 地址=page.url)
             return None, None, "获取登录页源码失败"
 
         username_xpath = _first_xpath(html_text, "username")
-        if not username_xpath:
-            return None, None, "未找到用户名输入框"
         password_xpath = _first_xpath(html_text, "password")
-        if not password_xpath:
-            return None, None, "未找到密码输入框"
         submit_xpath = _first_xpath(html_text, "submit")
-        if not submit_xpath:
-            return None, None, "未找到登录按钮"
-
         has_twostep = bool(_first_xpath(html_text, "twostep"))
         captcha_xpath = _first_xpath(html_text, "captcha")
+        log_event("登录表单识别", 地址=page.url, 标题=_page_title(html_text),
+                  页面长度=len(html_text), 用户名框=username_xpath or "未命中",
+                  密码框=password_xpath or "未命中", 提交按钮=submit_xpath or "未命中",
+                  验证码框=captcha_xpath or "未命中", 二步验证="有" if has_twostep else "无",
+                  页面控件=",".join(_input_summary(html_text)) or "无")
+        if not username_xpath:
+            log_event("未找到用户名输入框", level="error", 地址=page.url,
+                      标题=_page_title(html_text), 页面控件=",".join(_input_summary(html_text)) or "无",
+                      页面文本=_visible_text(html_text))
+            return None, None, "未找到用户名输入框"
+        if not password_xpath:
+            log_event("未找到密码输入框", level="error", 地址=page.url,
+                      标题=_page_title(html_text), 页面控件=",".join(_input_summary(html_text)) or "无",
+                      页面文本=_visible_text(html_text))
+            return None, None, "未找到密码输入框"
+        if not submit_xpath:
+            log_event("未找到登录按钮", level="error", 地址=page.url,
+                      标题=_page_title(html_text), 页面控件=",".join(_input_summary(html_text)) or "无",
+                      页面文本=_visible_text(html_text))
+            return None, None, "未找到登录按钮"
 
         try:
             page.wait_for_selector(submit_xpath)
@@ -443,10 +609,12 @@ def login_site(url: str, username: str, password: str,
                 # 动态码只有 30 秒有效期，必须临近提交时再生成。
                 otp_code = _two_step_code(two_step_code)
                 if not otp_code:
+                    log_event("二步验证码生成失败", level="error", 地址=page.url)
                     return None, None, "二步验证码生成失败，请检查二步密钥"
                 twostep_xpath = _first_xpath(html_text, "twostep")
                 if twostep_xpath:
                     page.fill(twostep_xpath, otp_code)
+                    log_event("已填写二步验证码", 地址=page.url, 长度=len(otp_code))
             if captcha_xpath:
                 element = page.query_selector(captcha_xpath)
                 if element and element.is_visible():
@@ -455,21 +623,29 @@ def login_site(url: str, username: str, password: str,
                         return None, None, "未找到验证码图片"
                     cookie = _parse_cookies(page.context.cookies())
                     ua = page.evaluate("() => window.navigator.userAgent")
+                    log_event("检测到验证码", 地址=page.url, 验证码地址=code_url,
+                              识别能力="可用" if captcha_solver else "未配置")
                     if not captcha_solver:
                         return None, None, "站点需要验证码但未配置识别能力"
                     image_b64 = _download_captcha(code_url, cookie, ua, timeout)
                     code = captcha_solver(image_b64)
                     if not code:
+                        log_event("验证码识别失败", level="error", 地址=page.url, 验证码地址=code_url)
                         return None, None, "验证码识别失败"
                     element.fill(code)
+                    log_event("已填写验证码", 地址=page.url, 长度=len(code))
             page.click(submit_xpath)
             page.wait_for_load_state("networkidle", timeout=timeout * 1000)
+            log_event("已提交登录", 地址=page.url, 标题=_page_title(page.content() or ""))
         except Exception as err:
+            log_event("提交登录异常", level="error", 地址=page.url, 错误=repr(err))
             logger.error(f"[站点工具箱] 站点登录失败：{err}")
             return None, None, f"站点登录失败：{err}"
 
         # 二次验证可能落在独立页面，需要再填一次动态码。
         if "verify" in page.url:
+            log_event("进入二步验证页面", 地址=page.url,
+                      二步密钥="已配置" if two_step_code else "未配置")
             if not two_step_code:
                 return None, None, "需要二步验证"
             html = etree.HTML(page.content())
@@ -485,25 +661,47 @@ def login_site(url: str, username: str, password: str,
                         page.wait_for_load_state("networkidle", timeout=timeout * 1000)
                         break
             except Exception as err:
+                log_event("二步验证输入失败", level="error", 地址=page.url, 错误=repr(err))
                 logger.error(f"[站点工具箱] 二步验证输入失败：{err}")
                 return None, None, f"二步验证输入失败：{err}"
 
         html_text = page.content()
         if not html_text:
+            log_event("登录后页面源码为空", level="error", 地址=page.url)
             return None, None, "获取登录后页面源码失败"
+        text = _visible_text(html_text)
+        markers = _login_markers(html_text)
+        cookies = page.context.cookies()
+        cookie_names = ",".join(str(item.get("name")) for item in cookies
+                                if item and item.get("name"))
+        log_event("登录后页面", 地址=page.url, 标题=_page_title(html_text),
+                  页面长度=len(html_text), 登录态标志=markers,
+                  Cookie名称=cookie_names or "无", 页面文本=text or "空")
         if _is_logged_in(html_text):
-            return (_parse_cookies(page.context.cookies()),
-                    page.evaluate("() => window.navigator.userAgent"), "")
+            cookie = _parse_cookies(cookies)
+            ua = page.evaluate("() => window.navigator.userAgent")
+            log_event("登录成功", 地址=page.url, Cookie名称=cookie_names or "无",
+                      Cookie长度=len(cookie), UA=ua or "无")
+            return cookie, ua, ""
         error_xpath = _first_xpath(html_text, "error")
         if error_xpath:
             html = etree.HTML(html_text)
             try:
                 messages = html.xpath(error_xpath)
                 if messages:
-                    return None, None, str(messages[0]).strip()
+                    message = str(messages[0]).strip()
+                    hints = _rejection_hints(message)
+                    log_event("站点拒绝登录", level="error", 地址=page.url,
+                              站点提示=message or "空", 疑似原因="、".join(hints) or "无")
+                    return None, None, message
             finally:
                 del html
-        return None, None, "登录失败"
+        hints = _rejection_hints(text)
+        log_event("登录失败", level="error", 地址=page.url, 标题=_page_title(html_text),
+                  登录态标志=markers, 疑似原因="、".join(hints) or "无",
+                  页面文本=text or "空")
+        detail = f"（疑似原因：{'、'.join(hints)}）" if hints else ""
+        return None, None, f"登录失败{detail}"
 
     # Playwright 体积较大且只在真正登录时才需要，延迟导入避免拖慢插件加载。
     try:
@@ -516,16 +714,23 @@ def login_site(url: str, username: str, password: str,
             context = browser.new_context(proxy=proxies)
             page = context.new_page()
             try:
-                page.goto(url)
+                response = page.goto(url)
                 page.wait_for_load_state("networkidle", timeout=timeout * 1000)
+                loaded = page.content() or ""
+                status = getattr(response, "status", None)
+                log_event("登录页已加载", 状态码=status if isinstance(status, int) else None,
+                          地址=page.url, 标题=_page_title(loaded), 页面长度=len(loaded))
                 result = _page_handler(page)
             finally:
                 page.close()
                 context.close()
                 browser.close()
     except Exception as err:
+        log_event("启动浏览器失败", level="error", 地址=url, 错误=repr(err))
         logger.error(f"[站点工具箱] 启动浏览器失败：{err}")
         return None, None, f"启动浏览器失败：{err}"
+    log_event("登录结束", 结果="成功" if result and result[0] else "失败",
+              提示=(result[2] if result else "") or "无")
     return result
 
 
@@ -546,18 +751,7 @@ def _is_logged_in(html_text: str) -> bool:
             return False
         if html.xpath("//input[@type='password']"):
             return False
-        xpaths = [
-            '//a[contains(@href, "logout")'
-            ' or contains(@data-url, "logout")'
-            ' or contains(@href, "mybonus")'
-            ' or contains(@onclick, "logout")'
-            ' or contains(@href, "usercp")'
-            ' or contains(@lay-on, "logout")]',
-            '//form[contains(@action, "logout")]',
-            '//div[@class="user-info-side"]',
-            '//a[@id="myitem"]',
-        ]
-        return any(html.xpath(xpath) for xpath in xpaths)
+        return any(html.xpath(xpath) for xpath in LOGIN_MARKER_XPATHS)
     finally:
         if html is not None:
             del html

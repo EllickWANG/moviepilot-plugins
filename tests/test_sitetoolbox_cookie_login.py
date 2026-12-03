@@ -298,3 +298,96 @@ class BundledBrowserTest(unittest.TestCase):
                     self.assertTrue(path.is_file())
                     self.assertTrue(path.stat().st_mode & 0o111)
 
+
+class DiagnosticLogTest(unittest.TestCase):
+    """登录诊断日志：能还原站点拒绝原因，且不泄露口令与 Cookie 值。"""
+
+    PASSWORD = "sup3r-secret-pw"
+    COOKIE_VALUE = "cookie-secret-value"
+
+    def setUp(self):
+        LOGIN.logger.reset_mock()
+
+    @staticmethod
+    def logged_texts():
+        texts = []
+        for name in ("info", "warning", "error"):
+            for call in getattr(LOGIN.logger, name).call_args_list:
+                if call.args:
+                    texts.append(str(call.args[0]))
+        return texts
+
+    @staticmethod
+    def fake_page(cookie_value="ok"):
+        page = Mock()
+        page.content.return_value = "<html>login</html>"
+        page.url = "https://example.club/index.php"
+        page.evaluate.return_value = "test-ua"
+        context = Mock()
+        context.new_page.return_value = page
+        context.cookies.return_value = [{"name": "sid", "value": cookie_value}]
+        page.context = context
+        browser = Mock()
+        browser.new_context.return_value = context
+        manager = Mock()
+        manager.__enter__ = Mock(return_value={"chromium": Mock()})
+        manager.__exit__ = Mock(return_value=False)
+        module = types.ModuleType("playwright.sync_api")
+        module.sync_playwright = Mock(return_value=manager)
+        return page, module, browser
+
+    def run_login(self, page, module, browser, logged_in, visible_text):
+        xpaths = {"username": "//u", "password": "//p", "submit": "//s"}
+        with patch.dict(sys.modules, {"playwright": types.ModuleType("playwright"),
+                                      "playwright.sync_api": module}), \
+             patch.object(LOGIN.settings, "PLAYWRIGHT_BROWSER_TYPE", "chromium", create=True), \
+             patch.object(LOGIN, "_launch_browser", return_value=browser), \
+             patch.object(LOGIN, "_first_xpath", side_effect=lambda _html, key: xpaths.get(key)), \
+             patch.object(LOGIN, "_is_logged_in", return_value=logged_in), \
+             patch.object(LOGIN, "_visible_text", return_value=visible_text):
+            return LOGIN.login_site("https://example.club", "user", self.PASSWORD)
+
+    def test_rejection_hints_detect_common_reasons(self):
+        self.assertIn("密码错误或已失效", LOGIN._rejection_hints("密码错误，请重新输入"))
+        self.assertIn("需要二步验证", LOGIN._rejection_hints("请输入两步验证码"))
+        self.assertIn("Cloudflare 挑战页", LOGIN._rejection_hints("Just a moment..."))
+        self.assertEqual(LOGIN._rejection_hints(""), [])
+
+    def test_fingerprint_never_exposes_the_secret(self):
+        fingerprint = LOGIN.secret_fingerprint(self.PASSWORD)
+        self.assertTrue(fingerprint)
+        self.assertNotIn(self.PASSWORD, fingerprint)
+        self.assertEqual(fingerprint, LOGIN.secret_fingerprint(self.PASSWORD))
+        self.assertEqual(LOGIN.secret_fingerprint(""), "")
+
+    def test_failed_login_reports_reason_without_leaking_password(self):
+        page, module, browser = self.fake_page()
+        cookie, ua, message = self.run_login(page, module, browser, False, "密码错误，账号或密码不正确")
+        self.assertIsNone(cookie)
+        self.assertIn("疑似原因", message)
+        self.assertIn("密码错误或已失效", message)
+        texts = self.logged_texts()
+        self.assertTrue(any("登录开始" in item for item in texts))
+        self.assertTrue(any("登录失败" in item for item in texts))
+        self.assertTrue(any("密码错误" in item for item in texts))
+        for item in texts:
+            self.assertNotIn(self.PASSWORD, item)
+
+    def test_successful_login_logs_cookie_names_but_not_values(self):
+        page, module, browser = self.fake_page(self.COOKIE_VALUE)
+        cookie, ua, message = self.run_login(page, module, browser, True, "")
+        self.assertEqual(cookie, f"sid={self.COOKIE_VALUE}")
+        texts = self.logged_texts()
+        self.assertTrue(any("登录成功" in item for item in texts))
+        for item in texts:
+            self.assertNotIn(self.COOKIE_VALUE, item)
+            self.assertNotIn(self.PASSWORD, item)
+
+    def test_login_start_records_credential_fingerprint(self):
+        page, module, browser = self.fake_page()
+        self.run_login(page, module, browser, True, "")
+        starts = [item for item in self.logged_texts() if "登录开始" in item]
+        self.assertTrue(starts)
+        self.assertIn(LOGIN.secret_fingerprint(self.PASSWORD), starts[0])
+        self.assertIn("口令长度", starts[0])
+

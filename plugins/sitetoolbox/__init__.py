@@ -40,7 +40,9 @@ from .cookie_login import (
     decrypt_secret,
     encrypt_secret,
     login_site,
+    log_event,
     mask_accounts,
+    secret_fingerprint,
     _launch_browser,
 )
 from .direct_downloader import direct_downloader
@@ -52,7 +54,7 @@ class sitetoolbox(_PluginBase):
     plugin_name = "站点工具箱"
     plugin_desc = "站点诊断与维护工作台，统一监控计划及连续异常确认，支持 RSS、用户数据、缺失种子和馒头登录检查。"
     plugin_icon = "mdi-toolbox"
-    plugin_version = "1.6.8"
+    plugin_version = "1.6.9"
     plugin_author = "Ellick"
     plugin_order = 40
     auth_level = 1
@@ -2059,6 +2061,7 @@ def _check_site_cookie(site: Any, timeout: int = 20) -> Dict[str, Any]:
     if not cookie:
         # 站点还没登录过：需要续期，但属于待处理而非已确认异常，
         # 因此用 pending 而不是 warning，后者会计入连续异常天数。
+        log_event("Cookie 检查", 站点=name, 域名=domain, 结果="未配置 Cookie", 需要登录=True)
         return {**base, "state": "pending", "message": "未配置 Cookie", "needs_login": True}
     ua = getattr(site, "ua", "") or settings.USER_AGENT
     proxies = settings.PROXY if getattr(site, "proxy", None) else None
@@ -2067,16 +2070,26 @@ def _check_site_cookie(site: Any, timeout: int = 20) -> Dict[str, Any]:
             url=getattr(site, "url", "")
         )
     except Exception as err:
+        log_event("Cookie 检查", level="error", 站点=name, 域名=domain,
+                  结果=f"请求站点失败：{err}")
         return {**base, "state": "error", "message": f"请求站点失败：{err}"}
     if response is None:
+        log_event("Cookie 检查", level="error", 站点=name, 域名=domain, 结果="无法打开站点")
         return {**base, "state": "offline", "message": "无法打开站点"}
     if response.status_code not in (200, 500, 403):
+        log_event("Cookie 检查", level="error", 站点=name, 域名=domain,
+                  状态码=response.status_code, 结果="状态码异常")
         return {**base, "state": "error", "message": f"状态码：{response.status_code}"}
     content = response.text or ""
     if under_challenge(content):
+        log_event("Cookie 检查", 站点=name, 域名=domain, 状态码=response.status_code,
+                  结果="Cloudflare 验证中，无法判定登录态")
         return {**base, "state": "warning", "message": "站点处于 Cloudflare 验证中，无法判定登录态"}
     if not SiteUtils.is_logged_in(content):
+        log_event("Cookie 检查", 站点=name, 域名=domain, 状态码=response.status_code,
+                  结果="Cookie 已失效，需要重新登录")
         return {**base, "state": "error", "message": "Cookie 已失效", "needs_login": True}
+    log_event("Cookie 检查", 站点=name, 域名=domain, 状态码=response.status_code, 结果="Cookie 有效")
     return {**base, "state": "success", "message": "Cookie 有效"}
 
 
@@ -2094,19 +2107,28 @@ def _relogin_site(site: Any, account: Dict[str, Any], timeout: int = 60,
     name = getattr(site, "name", "") or ""
     domain = getattr(site, "domain", "") or ""
     base = {"site_id": site_id, "site_name": name, "domain": domain}
+    log_event("开始重新登录", 站点=name, 域名=domain, 站点ID=site_id)
     try:
         password = decrypt_secret(account.get("password"))
         two_step = decrypt_secret(account.get("two_step"))
     except Exception as err:
+        log_event("凭证读取失败", level="error", 站点=name, 域名=domain, 错误=repr(err))
         return {**base, "state": "error", "message": f"凭证读取失败：{err}"}
+    log_event("凭证已解密", 站点=name, 域名=domain, 用户名=account.get("username") or "无",
+              口令长度=len(password or ""), 口令指纹=secret_fingerprint(password),
+              二步密钥="已配置" if two_step else "未配置")
     if not password:
+        log_event("未配置站点密码", level="error", 站点=name, 域名=domain)
         return {**base, "state": "error", "message": "未配置站点密码"}
     login_url = _site_login_url(site)
     if not login_url:
+        log_event("缺少站点地址", level="error", 站点=name, 域名=domain)
         return {**base, "state": "error", "message": "缺少站点地址"}
     proxies = settings.PROXY_SERVER if getattr(site, "proxy", None) else None
     plugin = sitetoolbox._instance
     headless = True if plugin is None else bool(getattr(plugin, "_cookie_login_headless", True))
+    log_event("登录参数就绪", 站点=name, 域名=domain, 登录地址=login_url,
+              代理="启用" if proxies else "未启用", 无头模式=headless, 超时秒=timeout)
     try:
         cookie, ua, message = login_site(
             url=login_url,
@@ -2119,14 +2141,19 @@ def _relogin_site(site: Any, account: Dict[str, Any], timeout: int = 60,
             captcha_solver=captcha_solver,
         )
     except Exception as err:
+        log_event("站点重新登录异常", level="error", 站点=name, 域名=domain, 错误=repr(err))
         logger.error(f"[站点工具箱] 站点重新登录失败：{err}")
         return {**base, "state": "error", "message": f"重新登录失败：{err}"}
     if not cookie:
+        log_event("重新登录未取得 Cookie", level="error", 站点=name, 域名=domain,
+                  站点提示=message or "无")
         return {**base, "state": "error", "message": message or "重新登录失败"}
     try:
         SiteOper().update(site_id, {"cookie": cookie, "ua": ua or settings.USER_AGENT})
     except Exception as err:
+        log_event("写回 Cookie 失败", level="error", 站点=name, 域名=domain, 错误=repr(err))
         return {**base, "state": "error", "message": f"写回 Cookie 失败：{err}"}
+    log_event("重新登录成功", 站点=name, 域名=domain, Cookie长度=len(cookie), UA=ua or "无")
     return {**base, "state": "success", "message": "已重新登录并更新 Cookie"}
 
 
@@ -2143,6 +2170,7 @@ def _match_account(accounts: Dict[str, Dict[str, Any]], domain: str) -> Optional
         return accounts[key]
     for candidate, account in accounts.items():
         if key.endswith("." + candidate) or candidate.endswith("." + key):
+            log_event("账号按域名后缀匹配", 站点域名=key, 账号域名=candidate)
             return account
     return None
 
@@ -2203,6 +2231,11 @@ def _check_and_relogin_sites(site_ids: Optional[List[int]] = None, timeout: int 
         )
     selected = set(_int_list(site_ids))
     results = []
+    log_event("开始巡检 Cookie", 账号数=len(accounts),
+              启用账号=",".join(domain for domain, account in accounts.items()
+                              if account.get("enabled", True)) or "无",
+              指定站点=",".join(str(item) for item in selected) or "全部",
+              强制重登=force_relogin, 验证码识别="可用" if captcha_solver else "未配置")
     for site in SiteOper().list_order_by_pri():
         if not site or not site.id or (selected and site.id not in selected):
             continue
@@ -2213,19 +2246,35 @@ def _check_and_relogin_sites(site_ids: Optional[List[int]] = None, timeout: int 
         if not check.get("needs_login"):
             results.append(check)
             continue
-        account = _match_account(accounts, StringUtils.get_url_domain(getattr(site, "domain", "") or ""))
+        site_domain = StringUtils.get_url_domain(getattr(site, "domain", "") or "")
+        account = _match_account(accounts, site_domain)
         if not account or not account.get("enabled", True):
             reason = "未配置账号" if not account else "账号已停用"
+            log_event("跳过重新登录", 站点=check.get("site_name") or "", 域名=site_domain,
+                      原因=reason, 检测结论=check.get("message") or "")
             results.append({**check, "message": f"{check.get('message')}，{reason}"})
             continue
         # 连续失败的站点进入退避，避免每次巡检都重复登录触发站点风控。
         if not force_relogin and _in_relogin_backoff(plugin, site.id):
+            log_event("跳过重新登录", 站点=check.get("site_name") or "", 域名=site_domain,
+                      原因="登录失败退避中", 检测结论=check.get("message") or "")
             results.append({**check, "state": "pending",
                             "message": f"{check.get('message')}，登录失败退避中"})
             continue
+        log_event("触发重新登录", 站点=check.get("site_name") or "", 域名=site_domain,
+                  账号域名=account.get("domain") or "", 用户名=account.get("username") or "无")
         result = _relogin_site(site, account, timeout=relogin_timeout, captcha_solver=captcha_solver)
         _record_relogin_attempt(plugin, site.id, result.get("state") == "success")
         results.append(result)
+    failed = [item for item in results if item.get("state") in ("error", "offline")]
+    log_event("Cookie 巡检结束", 检查数=len(results),
+              正常=len([item for item in results if item.get("state") == "success"]),
+              异常=len(failed),
+              待处理=len([item for item in results
+                       if item.get("state") in ("pending", "warning")]),
+              异常明细="；".join(
+                  f"{item.get('site_name') or item.get('domain')}: {item.get('message')}"
+                  for item in failed) or "无")
     return results
 
 def _api_site_accounts() -> schemas.Response:
