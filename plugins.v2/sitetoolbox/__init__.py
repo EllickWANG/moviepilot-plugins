@@ -54,7 +54,7 @@ class sitetoolbox(_PluginBase):
     plugin_name = "站点工具箱"
     plugin_desc = "站点诊断与维护工作台，统一监控计划及连续异常确认，支持 RSS、用户数据、缺失种子和馒头登录检查。"
     plugin_icon = "mdi-toolbox"
-    plugin_version = "1.7.0"
+    plugin_version = "1.7.1"
     plugin_author = "Ellick"
     plugin_order = 40
     auth_level = 1

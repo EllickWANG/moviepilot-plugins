@@ -90,6 +90,9 @@ LOGIN_MARKER_XPATHS = (
 # 日志统一前缀，便于在 MoviePilot 日志里按事件名检索。
 LOG_TAG = "[站点工具箱][Cookie续期]"
 
+# 提交登录后等待登录接口响应的最长时间（秒）。
+LOGIN_RESPONSE_TIMEOUT = 20
+
 # 页面文本命中这些关键词时，给出疑似拒绝原因。
 REJECTION_HINTS = (
     ("密码", "密码错误或已失效"),
@@ -202,6 +205,21 @@ def _login_markers(html_text: str) -> Dict[str, Any]:
         return markers
     except Exception:
         return {}
+
+
+def _read_response_body(response) -> str:
+    """读取响应体，拿不到就返回空串，日志辅助函数不允许抛错。"""
+    try:
+        return response.text() or ""
+    except Exception:
+        pass
+    try:
+        body = response.body()
+        if isinstance(body, bytes):
+            return body.decode("utf-8", "ignore")
+        return str(body or "")
+    except Exception:
+        return ""
 
 
 def _describe_login_response(body: str) -> str:
@@ -667,9 +685,16 @@ def login_site(url: str, username: str, password: str,
             # 站点多用 AJAX 登录：提交后立刻读页面只能看到“登录中...”这类中间态。
             # 这里先等登录接口的响应，拿到站点自己的拒绝原因，再回页面取渲染结果。
             captured: List[Any] = []
+            origin = re.match(r"https?://[^/]+", url or "", re.IGNORECASE)
+            site_prefix = (origin.group(0).lower() if origin else "")
 
             def _capture(response) -> None:
                 try:
+                    target = str(response.url or "").lower()
+                    if site_prefix and not target.startswith(site_prefix):
+                        # 只关心站点自身的响应；统计、埋点脚本的请求往往先到，
+                        # 抓到它们会误以为登录接口已经返回。
+                        return
                     method = str(response.request.method).upper()
                     content_type = str(response.headers.get("content-type") or "")
                     if method == "POST" or "json" in content_type.lower():
@@ -682,7 +707,7 @@ def login_site(url: str, username: str, password: str,
             except Exception:
                 pass
             page.click(submit_xpath)
-            deadline = time.time() + min(timeout, 20)
+            deadline = time.time() + min(timeout, LOGIN_RESPONSE_TIMEOUT)
             while time.time() < deadline:
                 if captured:
                     break
@@ -693,16 +718,14 @@ def login_site(url: str, username: str, password: str,
                     pass
                 page.wait_for_timeout(500)
             for response in captured[:5]:
-                try:
-                    body = response.text() or ""
-                except Exception as body_err:
-                    body = ""
-                    log_event("登录响应体读取失败", level="warning", 错误=repr(body_err))
+                body = _read_response_body(response)
                 summary = _describe_login_response(body)
                 if summary:
+                    # 多个响应时以最后一条为准：登录结果通常在最后返回。
                     response_summary = summary
                 log_event("登录接口响应", 地址=response.url, 状态码=response.status,
-                          响应说明=summary or "无可读内容")
+                          响应说明=summary or ("响应体不可读" if not body else "无可读内容"),
+                          响应长度=len(body))
             page.wait_for_load_state("networkidle", timeout=timeout * 1000)
             # 等前端把错误提示渲染出来，再读页面。
             page.wait_for_timeout(1500)

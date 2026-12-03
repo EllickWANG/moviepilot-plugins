@@ -6,6 +6,7 @@ import base64
 import hashlib
 import importlib.util
 import io
+import json
 import sys
 import types
 import unittest
@@ -318,7 +319,7 @@ class DiagnosticLogTest(unittest.TestCase):
         return texts
 
     @staticmethod
-    def fake_page(cookie_value="ok", response_body=None):
+    def fake_page(cookie_value="ok", response_body=None, response_url="https://example.club/login.php"):
         page = Mock()
         page.content.return_value = "<html>login</html>"
         page.url = "https://example.club/index.php"
@@ -341,7 +342,7 @@ class DiagnosticLogTest(unittest.TestCase):
             origin_click = page.click
 
             def click(*args, **kwargs):
-                handlers["response"](FakeResponse(response_body))
+                handlers["response"](FakeResponse(response_body, url=response_url))
                 return origin_click(*args, **kwargs)
 
             page.click = Mock(side_effect=click)
@@ -462,6 +463,18 @@ class LoginResponseTest(unittest.TestCase):
 
     def test_empty_body_returns_empty(self):
         self.assertEqual(LOGIN._describe_login_response(""), "")
+
+    def test_third_party_response_is_ignored(self):
+        # 埋点脚本的响应先到，不能当成登录接口，也不能用它下结论。
+        page, module, browser = DiagnosticLogTest.fake_page(
+            self, response_body=json.dumps({"message": "tracking"}),
+            response_url="https://www.google-analytics.com/g/collect")
+        with patch.object(LOGIN, "LOGIN_RESPONSE_TIMEOUT", 0.3):
+            cookie, ua, message = DiagnosticLogTest.run_login(self, page, module, browser, False, "登录中...")
+        self.assertIsNone(cookie)
+        self.assertNotIn("tracking", message)
+        texts = self.logged_texts()
+        self.assertFalse(any("登录接口响应" in item for item in texts))
 
     def test_captured_response_reason_is_reported(self):
         page, module, browser = DiagnosticLogTest.fake_page(self, response_body='{"message":"密码错误"}')
