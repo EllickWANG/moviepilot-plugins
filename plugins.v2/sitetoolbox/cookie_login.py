@@ -7,7 +7,11 @@
 from __future__ import annotations
 
 import base64
+import platform
 import re
+from pathlib import Path
+from threading import Lock
+import zipfile
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from lxml import etree
@@ -74,6 +78,38 @@ class CredentialError(Exception):
 
 class CaptchaError(Exception):
     """验证码识别失败。"""
+
+
+_browser_unpack_lock = Lock()
+
+
+def _launch_browser(playwright, browser_type: str, headless: bool):
+    """优先使用插件内对应架构的 Chromium headless shell。"""
+    browser = playwright[browser_type]
+    if browser_type != "chromium" or not headless or platform.system() != "Linux":
+        return browser.launch(headless=headless)
+    arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine())
+    if not arch:
+        raise RuntimeError(f"站点工具箱未打包当前 CPU 架构的浏览器：{platform.machine()}")
+    root = Path(__file__).resolve().parent
+    archive = root / "browser_bundles" / f"linux-{arch}.zip"
+    if not archive.is_file():
+        # 源码开发环境仍可使用宿主已安装的浏览器。
+        return browser.launch(headless=headless)
+    target = root / "browser_runtime" / arch
+    executable = (target / "chrome-headless-shell-linux64" / "chrome-headless-shell"
+                  if arch == "amd64" else target / "chrome-linux" / "headless_shell")
+    with _browser_unpack_lock:
+        if not executable.is_file():
+            target.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(archive) as bundle:
+                for item in bundle.infolist():
+                    destination = (target / item.filename).resolve()
+                    if not destination.is_relative_to(target.resolve()):
+                        raise RuntimeError("浏览器压缩包包含非法路径")
+                bundle.extractall(target)
+        executable.chmod(executable.stat().st_mode | 0o111)
+    return browser.launch(headless=True, executable_path=str(executable))
 
 
 def _passphrase() -> bytes:
@@ -446,7 +482,7 @@ def login_site(url: str, username: str, password: str,
         return None, None, f"未安装浏览器依赖：{err}"
     try:
         with sync_playwright() as playwright:
-            browser = playwright[settings.PLAYWRIGHT_BROWSER_TYPE].launch(headless=headless)
+            browser = _launch_browser(playwright, settings.PLAYWRIGHT_BROWSER_TYPE, headless)
             context = browser.new_context(proxy=proxies)
             page = context.new_page()
             try:

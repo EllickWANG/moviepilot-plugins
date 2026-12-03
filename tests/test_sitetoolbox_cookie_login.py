@@ -7,6 +7,8 @@ import importlib.util
 import sys
 import types
 import unittest
+import tempfile
+import zipfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -224,4 +226,27 @@ class LoginPageTest(unittest.TestCase):
         cookie, ua, message = LOGIN.login_site("", "user", "pass")
         self.assertIsNone(cookie)
         self.assertIn("缺少站点地址", message)
+
+
+class BundledBrowserTest(unittest.TestCase):
+    def test_selects_architecture_and_extracts_executable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle_dir = root / "browser_bundles"
+            bundle_dir.mkdir()
+            for arch, executable in (("amd64", "chrome-headless-shell-linux64/chrome-headless-shell"),
+                                     ("arm64", "chrome-linux/headless_shell")):
+                with zipfile.ZipFile(bundle_dir / f"linux-{arch}.zip", "w") as bundle:
+                    bundle.writestr(executable, b"browser")
+            browser = Mock()
+            playwright = {"chromium": browser}
+            with patch.object(LOGIN, "__file__", str(root / "cookie_login.py")), \
+                 patch.object(LOGIN.platform, "system", return_value="Linux"):
+                for machine, arch in (("x86_64", "amd64"), ("aarch64", "arm64")):
+                    with patch.object(LOGIN.platform, "machine", return_value=machine):
+                        LOGIN._launch_browser(playwright, "chromium", True)
+                    path = Path(browser.launch.call_args.kwargs["executable_path"])
+                    self.assertIn(arch, str(path))
+                    self.assertTrue(path.is_file())
+                    self.assertTrue(path.stat().st_mode & 0o111)
 
