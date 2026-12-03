@@ -41,6 +41,7 @@ from .cookie_login import (
     encrypt_secret,
     login_site,
     mask_accounts,
+    _launch_browser,
 )
 from .direct_downloader import direct_downloader
 from .stalled_crossseed import is_stalled_crossseed
@@ -51,7 +52,7 @@ class sitetoolbox(_PluginBase):
     plugin_name = "站点工具箱"
     plugin_desc = "站点诊断与维护工作台，统一监控计划及连续异常确认，支持 RSS、用户数据、缺失种子和馒头登录检查。"
     plugin_icon = "mdi-toolbox"
-    plugin_version = "1.6.4"
+    plugin_version = "1.6.5"
     plugin_author = "Ellick"
     plugin_order = 40
     auth_level = 1
@@ -410,6 +411,8 @@ class sitetoolbox(_PluginBase):
                 "summary": "检查站点 Cookie",
                 "description": "检查所选站点的 Cookie 是否有效，失效的用已保存账号自动重新登录并写回。",
             },
+            {"path": "/browser/check", "endpoint": _api_browser_check, "methods": ["GET"],
+             "auth": "bear", "summary": "检查内置无头浏览器"},
             {
                 "path": "/captcha/config",
                 "endpoint": _api_save_captcha_config,
@@ -2319,6 +2322,18 @@ def _api_save_captcha_config(payload: Optional[dict] = Body(default=None)) -> sc
                             data={"has_api_key": bool(plugin._captcha_api_key),
                                   "base_url": plugin._captcha_base_url,
                                   "model": plugin._captcha_model})
+
+def _api_browser_check() -> schemas.Response:
+    """只启动并关闭浏览器，验证当前架构的随包文件和系统动态库。"""
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as playwright:
+            browser = _launch_browser(playwright, "chromium", True)
+            browser.close()
+        return schemas.Response(success=True, message="内置无头浏览器启动成功")
+    except Exception as err:
+        return schemas.Response(success=False, message=f"内置无头浏览器启动失败：{err}")
+
 
 def _api_check_cookie(payload: Optional[dict] = Body(default=None)) -> schemas.Response:
     """检查站点 Cookie，失效的自动重新登录。"""
