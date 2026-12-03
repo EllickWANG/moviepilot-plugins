@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from apscheduler.triggers.cron import CronTrigger
+from fastapi import Depends, HTTPException, Request, Response
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,12 +71,14 @@ def load_plugin():
     dependencies = {
         # 使用真实 APScheduler 的 CronTrigger，非法表达式才会真正抛错。
         "apscheduler.triggers.cron": {"CronTrigger": CronTrigger},
-        "fastapi": {"Body": lambda default=None: default},
+        "fastapi": {"Body": lambda default=None: default, "Depends": Depends,
+                    "HTTPException": HTTPException, "Request": Request, "Response": Response},
         "lxml": {"etree": Mock()},
         "app.schemas": {"Response": types.SimpleNamespace},
         "app.core.config": {"settings": types.SimpleNamespace(USER_AGENT="ua", PROXY={}, PROXY_SERVER=None, API_TOKEN="token")},
         "app.db.site_oper": {"SiteOper": site_oper},
         "app.db.systemconfig_oper": {"SystemConfigOper": Mock()},
+        "app.db.user_oper": {"get_current_active_superuser": Mock()},
         "app.helper.downloader": {"DownloaderHelper": Mock()},
         "app.helper.rss": {"RssHelper": Mock()},
         "app.helper.sites": {"SitesHelper": Mock()},
@@ -163,6 +166,29 @@ class CookieFlowTest(unittest.TestCase):
         snapshot = self.plugin._settings_snapshot()
         self.assertNotIn("site_accounts", snapshot)
         self.assertNotIn("captcha_api_key", snapshot)
+
+    def test_reveal_returns_only_requested_credential_and_disables_caching(self):
+        self.plugin._save_site_accounts([{"domain": "example.club", "username": "u", "password": "fixture-password"}])
+        self.plugin._captcha_api_key = "fixture-key"
+        data = PLUGIN._api_site_accounts().data
+        self.assertTrue(data["has_api_key"])
+        self.assertNotIn("fixture-key", str(data))
+        request = Request({"type": "http", "headers": [(b"authorization", b"Bearer fixture-session")]})
+        for payload, expected in (({"kind": "password", "domain": "example.club"}, "fixture-password"),
+                                  ({"kind": "api_key"}, "fixture-key")):
+            with self.subTest(payload=payload):
+                response = Response()
+                result = PLUGIN._api_reveal_credential(request, response, payload, types.SimpleNamespace(is_active=True))
+                self.assertEqual(result.data, {"value": expected})
+                self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_reveal_rejects_api_token_and_inactive_session(self):
+        for headers, active in (([(b"x-api-key", b"fixture-token")], True),
+                                ([(b"authorization", b"Bearer fixture-session")], False)):
+            with self.subTest(active=active), self.assertRaises(HTTPException) as error:
+                PLUGIN._api_reveal_credential(Request({"type": "http", "headers": headers}), Response(),
+                                              {"kind": "api_key"}, types.SimpleNamespace(is_active=active))
+            self.assertEqual(error.exception.status_code, 403)
 
     def test_expired_cookie_triggers_relogin_and_writeback(self):
         self.plugin._save_site_accounts([{"domain": "example.club", "username": "u", "password": "CIPHER"}])

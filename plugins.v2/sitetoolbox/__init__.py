@@ -16,13 +16,14 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 from apscheduler.triggers.cron import CronTrigger
-from fastapi import Body
+from fastapi import Body, Depends, HTTPException, Request, Response
 from lxml import etree
 
 from app import schemas
 from app.core.config import settings
 from app.db.site_oper import SiteOper
 from app.db.systemconfig_oper import SystemConfigOper
+from app.db.user_oper import get_current_active_superuser
 from app.helper.downloader import DownloaderHelper
 from app.helper.rss import RssHelper
 from app.helper.sites import SitesHelper
@@ -33,6 +34,7 @@ from app.utils.http import RequestUtils
 from app.utils.string import StringUtils
 
 from .cookie_login import (
+    CredentialError,
     build_accounts,
     build_captcha_solver,
     decrypt_secret,
@@ -49,7 +51,7 @@ class sitetoolbox(_PluginBase):
     plugin_name = "站点工具箱"
     plugin_desc = "站点诊断与维护工作台，统一监控计划及连续异常确认，支持 RSS、用户数据、缺失种子和馒头登录检查。"
     plugin_icon = "mdi-toolbox"
-    plugin_version = "1.6.1"
+    plugin_version = "1.6.2"
     plugin_author = "Ellick"
     plugin_order = 40
     auth_level = 1
@@ -392,6 +394,13 @@ class sitetoolbox(_PluginBase):
                 "auth": "bear",
                 "summary": "保存站点账号",
                 "description": "保存站点账号，密码与二步密钥加密后存储。留空表示保持原值不变。",
+            },
+            {
+                "path": "/credentials/reveal",
+                "endpoint": _api_reveal_credential,
+                "methods": ["POST"],
+                "auth": "bear",
+                "summary": "查看单项已保存凭证",
             },
             {
                 "path": "/cookie/check",
@@ -2220,7 +2229,38 @@ def _api_site_accounts() -> schemas.Response:
     plugin = sitetoolbox._instance
     if not plugin:
         return schemas.Response(success=False, message="插件未初始化")
-    return schemas.Response(success=True, data={"accounts": mask_accounts(plugin._site_accounts)})
+    return schemas.Response(success=True, data={
+        "accounts": mask_accounts(plugin._site_accounts),
+        "has_api_key": bool(plugin._captcha_api_key),
+    })
+
+
+def _api_reveal_credential(request: Request, response: Response, payload: Optional[dict] = Body(default=None),
+                           user=Depends(get_current_active_superuser)) -> schemas.Response:
+    response.headers["Cache-Control"] = "no-store"
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not token.strip() or not user.is_active:
+        raise HTTPException(status_code=403, detail="请使用管理员会话查看凭证")
+
+    plugin = sitetoolbox._instance
+    if not plugin:
+        return schemas.Response(success=False, message="插件未初始化")
+    payload = payload or {}
+    kind = payload.get("kind")
+    if kind == "api_key":
+        value = plugin._captcha_api_key
+    elif kind == "password":
+        domain = str(payload.get("domain") or "").strip().lower()
+        account = next((item for item in plugin._site_accounts if item.get("domain") == domain), {})
+        try:
+            value = decrypt_secret(account.get("password"))
+        except CredentialError:
+            return schemas.Response(success=False, message="无法解密已保存的密码")
+    else:
+        return schemas.Response(success=False, message="凭证类型无效")
+    if not value:
+        return schemas.Response(success=False, message="尚未配置该凭证")
+    return schemas.Response(success=True, data={"value": value})
 
 
 def _api_save_site_accounts(payload: Optional[dict] = Body(default=None)) -> schemas.Response:

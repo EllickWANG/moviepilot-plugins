@@ -229,6 +229,7 @@ const errors = [
   },
 ];
 let demoAccounts = [];
+let demoPasswords = new Map();
 export const demoApi = {
   async get(path, options = {}) {
     await sleep(100);
@@ -291,13 +292,20 @@ export const demoApi = {
   async post(path, body = {}) {
     await sleep(120);
     if (path.endsWith("/accounts")) {
-      demoAccounts = body.accounts.map(({ domain, username, password, enabled }) => ({
+      demoPasswords = new Map(body.accounts.map(({ domain, password }) => [
+        domain, password || demoPasswords.get(domain) || "",
+      ]));
+      demoAccounts = body.accounts.map(({ domain, username, enabled }) => ({
         domain,
         username,
         enabled,
-        has_password: Boolean(password || demoAccounts.find((account) => account.domain === domain)?.has_password),
+        has_password: Boolean(demoPasswords.get(domain)),
       }));
       return { success: true, data: { accounts: clone(demoAccounts) } };
+    }
+    if (path.endsWith("/credentials/reveal")) {
+      const value = body.kind === "password" && demoPasswords.get(body.domain);
+      return value ? { success: true, data: { value } } : { success: false, message: "尚未配置该凭证" };
     }
     if (path.includes("/repair/rss"))
       return {

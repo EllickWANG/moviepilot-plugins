@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from fastapi import Depends, HTTPException, Request, Response
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,12 +39,14 @@ def load_plugin():
     site_oper.return_value.list_order_by_pri.return_value = []
     dependencies = {
         "apscheduler.triggers.cron": {"CronTrigger": Mock()},
-        "fastapi": {"Body": lambda default=None: default},
+        "fastapi": {"Body": lambda default=None: default, "Depends": Depends,
+                    "HTTPException": HTTPException, "Request": Request, "Response": Response},
         "lxml": {"etree": Mock()},
         "app.schemas": {"Response": types.SimpleNamespace},
         "app.core.config": {"settings": types.SimpleNamespace(USER_AGENT="test", PROXY={})},
         "app.db.site_oper": {"SiteOper": site_oper},
         "app.db.systemconfig_oper": {"SystemConfigOper": Mock()},
+        "app.db.user_oper": {"get_current_active_superuser": Mock()},
         "app.helper.downloader": {"DownloaderHelper": Mock()},
         "app.helper.rss": {"RssHelper": Mock()},
         "app.helper.sites": {"SitesHelper": Mock()},

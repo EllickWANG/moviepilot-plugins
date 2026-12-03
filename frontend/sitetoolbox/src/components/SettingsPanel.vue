@@ -3,6 +3,7 @@ import { computed, nextTick, reactive, ref, watch } from "vue";
 import { useTheme } from "vuetify";
 import { DEFAULTS, MODULES, normalizeAccounts, validateAccounts, validateSettings } from "../lib/model";
 import { createClient } from "../lib/client";
+import SecretField from "./SecretField.vue";
 const props = defineProps({
   initial: { type: Object, default: () => ({}) },
   options: { type: Object, default: () => ({}) },
@@ -21,7 +22,7 @@ const fixedTimes = ref("08:00");
 const errors = ref([]);
 const original = ref("");
 const discard = ref(false);
-// 站点账号走独立接口：密码只写不读，保存后由服务端加密落库。
+// 站点账号列表只包含掩码状态，查看原值通过独立接口。
 const accounts = ref([]);
 const savedAccounts = ref("");
 const selectedAccountSite = ref(null);
@@ -45,6 +46,7 @@ const availableAccountSites = computed(() => {
   return Array.from(accountSites.value.values()).filter((site) => !configured.has(site.domain));
 });
 const captchaKey = ref("");
+const hasCaptchaKey = ref(false);
 const captchaNotice = ref("");
 const captchaSaving = ref(false);
 const client = createClient(props.api, props.pluginId);
@@ -62,6 +64,7 @@ async function loadAccounts() {
   try {
     const response = await props.accountClient.get("/accounts");
     setAccountRows(response, "读取账号失败");
+    hasCaptchaKey.value = Boolean(response.data.has_api_key);
     accountsLoaded.value = true;
   } catch (e) {
     accountErrors.value = [e?.message || "读取账号失败"];
@@ -98,6 +101,7 @@ async function saveCaptcha() {
   try {
     const response = await client.post("/captcha/config", { api_key: captchaKey.value });
     if (!response.success) throw new Error(response.message || "保存失败");
+    hasCaptchaKey.value = Boolean(response.data?.has_api_key);
     captchaNotice.value = response.message || "多模态配置已保存";
     captchaKey.value = "";
   } catch (e) {
@@ -105,6 +109,13 @@ async function saveCaptcha() {
   } finally {
     captchaSaving.value = false;
   }
+}
+async function revealCredential(kind, domain) {
+  const response = await props.accountClient.post("/credentials/reveal", { kind, domain });
+  if (!response.success || !response.data?.value) {
+    throw new Error(response.message || "读取凭证失败");
+  }
+  return response.data.value;
 }
 async function addAccount(domain) {
   if (!availableAccountSites.value.some((site) => site.domain === domain)) return;
@@ -543,14 +554,15 @@ function submit() {
                   variant="outlined"
                   density="comfortable"
                   @keydown.enter.prevent="saveAccounts"
-                /><v-text-field
+                /><SecretField
                   v-model="account.password"
                   :label="account.has_password ? '密码（已配置，留空不变）' : '密码'"
                   aria-label="密码"
-                  type="password"
-                  autocomplete="new-password"
+                  secret-name="密码"
+                  :has-saved-value="account.has_password"
+                  :active="tab === 'accounts'"
+                  :reveal-saved="() => revealCredential('password', account.domain)"
                   :disabled="accountsSaving"
-                  variant="outlined"
                   density="comfortable"
                   @keydown.enter.prevent="saveAccounts"
                 />
@@ -605,14 +617,16 @@ function submit() {
               placeholder="支持图片输入的模型"
             />
           </div>
-          <v-text-field
+          <SecretField
             v-model="captchaKey"
             label="API Key"
             aria-label="多模态 API Key"
-            type="password"
-            autocomplete="new-password"
-            variant="outlined"
-            hint="保存后不再回传，留空表示不修改"
+            secret-name="API 密钥"
+            :has-saved-value="hasCaptchaKey"
+            :active="tab === 'accounts'"
+            :reveal-saved="() => revealCredential('api_key')"
+            :disabled="captchaSaving"
+            hint="留空保留已保存的密钥"
             persistent-hint
           />
           <v-alert

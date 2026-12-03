@@ -265,6 +265,124 @@ function validateSettings(config) {
   return errors;
 }
 
+const {useModel:_useModel,mergeModels:_mergeModels} = await importShared('vue');
+
+const {resolveComponent:_resolveComponent$1,withModifiers:_withModifiers$1,withKeys:_withKeys$1,createVNode:_createVNode$1,withCtx:_withCtx$1,openBlock:_openBlock$1,createBlock:_createBlock$1} = await importShared('vue');
+
+
+const {computed: computed$1,onBeforeUnmount,ref: ref$1,watch: watch$1} = await importShared('vue');
+
+
+
+const _sfc_main$1 = {
+  __name: 'SecretField',
+  props: /*@__PURE__*/_mergeModels({
+  label: { type: String, required: true },
+  secretName: { type: String, required: true },
+  hasSavedValue: Boolean,
+  active: Boolean,
+  disabled: Boolean,
+  revealSaved: { type: Function, required: true },
+}, {
+    "modelValue": { type: String, required: true },
+    "modelModifiers": {},
+  }),
+  emits: ["update:modelValue"],
+  setup(__props) {
+
+const props = __props;
+const model = _useModel(__props, "modelValue");
+const visible = ref$1(false);
+const savedValue = ref$1("");
+const loading = ref$1(false);
+const error = ref$1("");
+let requestId = 0;
+
+const fieldValue = computed$1({
+  get: () => model.value || savedValue.value,
+  set: (value) => {
+    savedValue.value = "";
+    model.value = value ?? "";
+  },
+});
+const actionLabel = computed$1(() => `${visible.value ? "隐藏" : "显示"} ${props.secretName}`);
+
+function hide() {
+  requestId++;
+  visible.value = false;
+  savedValue.value = "";
+  loading.value = false;
+  error.value = "";
+}
+
+async function toggle() {
+  if (visible.value) {
+    hide();
+    return;
+  }
+  error.value = "";
+  if (model.value) {
+    visible.value = true;
+    return;
+  }
+  if (!props.hasSavedValue || loading.value) return;
+
+  const currentRequest = ++requestId;
+  loading.value = true;
+  try {
+    const value = await props.revealSaved();
+    if (currentRequest !== requestId) return;
+    if (!model.value) savedValue.value = value;
+    visible.value = true;
+  } catch (err) {
+    if (currentRequest === requestId) error.value = err?.message || "读取凭证失败";
+  } finally {
+    if (currentRequest === requestId) loading.value = false;
+  }
+}
+
+watch$1(() => props.active && !props.disabled, (isActive) => {
+  if (!isActive) hide();
+});
+onBeforeUnmount(hide);
+
+return (_ctx, _cache) => {
+  const _component_v_btn = _resolveComponent$1("v-btn");
+  const _component_v_text_field = _resolveComponent$1("v-text-field");
+
+  return (_openBlock$1(), _createBlock$1(_component_v_text_field, {
+    modelValue: fieldValue.value,
+    "onUpdate:modelValue": _cache[1] || (_cache[1] = $event => ((fieldValue).value = $event)),
+    label: __props.label,
+    type: visible.value ? 'text' : 'password',
+    placeholder: __props.hasSavedValue ? '••••••••' : undefined,
+    "persistent-placeholder": __props.hasSavedValue,
+    "error-messages": error.value,
+    disabled: __props.disabled,
+    autocomplete: "new-password",
+    variant: "outlined"
+  }, {
+    "append-inner": _withCtx$1(() => [
+      _createVNode$1(_component_v_btn, {
+        type: "button",
+        icon: visible.value ? 'mdi-eye-off-outline' : 'mdi-eye-outline',
+        "aria-label": actionLabel.value,
+        title: actionLabel.value,
+        disabled: __props.disabled || (!__props.hasSavedValue && !model.value),
+        loading: loading.value,
+        size: 44,
+        variant: "text",
+        onClick: _withModifiers$1(toggle, ["stop"]),
+        onKeydown: _cache[0] || (_cache[0] = _withKeys$1(_withModifiers$1(() => {}, ["stop"]), ["enter"]))
+      }, null, 8, ["icon", "aria-label", "title", "disabled", "loading"])
+    ]),
+    _: 1
+  }, 8, ["modelValue", "label", "type", "placeholder", "persistent-placeholder", "error-messages", "disabled"]))
+}
+}
+
+};
+
 const {createElementVNode:_createElementVNode,resolveComponent:_resolveComponent,createVNode:_createVNode,createTextVNode:_createTextVNode,withCtx:_withCtx,renderList:_renderList,Fragment:_Fragment,openBlock:_openBlock,createElementBlock:_createElementBlock,toDisplayString:_toDisplayString,createBlock:_createBlock,createCommentVNode:_createCommentVNode,unref:_unref,vShow:_vShow,withDirectives:_withDirectives,withModifiers:_withModifiers,withKeys:_withKeys,normalizeClass:_normalizeClass} = await importShared('vue');
 
 
@@ -328,7 +446,7 @@ const fixedTimes = ref("08:00");
 const errors = ref([]);
 const original = ref("");
 const discard = ref(false);
-// 站点账号走独立接口：密码只写不读，保存后由服务端加密落库。
+// 站点账号列表只包含掩码状态，查看原值通过独立接口。
 const accounts = ref([]);
 const savedAccounts = ref("");
 const selectedAccountSite = ref(null);
@@ -352,6 +470,7 @@ const availableAccountSites = computed(() => {
   return Array.from(accountSites.value.values()).filter((site) => !configured.has(site.domain));
 });
 const captchaKey = ref("");
+const hasCaptchaKey = ref(false);
 const captchaNotice = ref("");
 const captchaSaving = ref(false);
 const client = createClient(props.api, props.pluginId);
@@ -369,6 +488,7 @@ async function loadAccounts() {
   try {
     const response = await props.accountClient.get("/accounts");
     setAccountRows(response, "读取账号失败");
+    hasCaptchaKey.value = Boolean(response.data.has_api_key);
     accountsLoaded.value = true;
   } catch (e) {
     accountErrors.value = [e?.message || "读取账号失败"];
@@ -405,6 +525,7 @@ async function saveCaptcha() {
   try {
     const response = await client.post("/captcha/config", { api_key: captchaKey.value });
     if (!response.success) throw new Error(response.message || "保存失败");
+    hasCaptchaKey.value = Boolean(response.data?.has_api_key);
     captchaNotice.value = response.message || "多模态配置已保存";
     captchaKey.value = "";
   } catch (e) {
@@ -412,6 +533,13 @@ async function saveCaptcha() {
   } finally {
     captchaSaving.value = false;
   }
+}
+async function revealCredential(kind, domain) {
+  const response = await props.accountClient.post("/credentials/reveal", { kind, domain });
+  if (!response.success || !response.data?.value) {
+    throw new Error(response.message || "读取凭证失败");
+  }
+  return response.data.value;
 }
 async function addAccount(domain) {
   if (!availableAccountSites.value.some((site) => site.domain === domain)) return;
@@ -1035,18 +1163,19 @@ return (_ctx, _cache) => {
                           density: "comfortable",
                           onKeydown: _withKeys(_withModifiers(saveAccounts, ["prevent"]), ["enter"])
                         }, null, 8, ["modelValue", "onUpdate:modelValue", "disabled", "onKeydown"]),
-                        _createVNode(_component_v_text_field, {
+                        _createVNode(_sfc_main$1, {
                           modelValue: account.password,
                           "onUpdate:modelValue": $event => ((account.password) = $event),
                           label: account.has_password ? '密码（已配置，留空不变）' : '密码',
                           "aria-label": "密码",
-                          type: "password",
-                          autocomplete: "new-password",
+                          "secret-name": "密码",
+                          "has-saved-value": account.has_password,
+                          active: tab.value === 'accounts',
+                          "reveal-saved": () => revealCredential('password', account.domain),
                           disabled: accountsSaving.value,
-                          variant: "outlined",
                           density: "comfortable",
                           onKeydown: _withKeys(_withModifiers(saveAccounts, ["prevent"]), ["enter"])
-                        }, null, 8, ["modelValue", "onUpdate:modelValue", "label", "disabled", "onKeydown"])
+                        }, null, 8, ["modelValue", "onUpdate:modelValue", "label", "has-saved-value", "active", "reveal-saved", "disabled", "onKeydown"])
                       ]),
                       _createElementVNode("div", _hoisted_17, [
                         _createVNode(_component_v_switch, {
@@ -1113,17 +1242,19 @@ return (_ctx, _cache) => {
                 placeholder: "支持图片输入的模型"
               }, null, 8, ["modelValue"])
             ]),
-            _createVNode(_component_v_text_field, {
+            _createVNode(_sfc_main$1, {
               modelValue: captchaKey.value,
               "onUpdate:modelValue": _cache[27] || (_cache[27] = $event => ((captchaKey).value = $event)),
               label: "API Key",
               "aria-label": "多模态 API Key",
-              type: "password",
-              autocomplete: "new-password",
-              variant: "outlined",
-              hint: "保存后不再回传，留空表示不修改",
+              "secret-name": "API 密钥",
+              "has-saved-value": hasCaptchaKey.value,
+              active: tab.value === 'accounts',
+              "reveal-saved": () => revealCredential('api_key'),
+              disabled: captchaSaving.value,
+              hint: "留空保留已保存的密钥",
               "persistent-hint": ""
-            }, null, 8, ["modelValue"]),
+            }, null, 8, ["modelValue", "has-saved-value", "active", "reveal-saved", "disabled"]),
             (captchaNotice.value)
               ? (_openBlock(), _createBlock(_component_v_alert, {
                   key: 5,
