@@ -1321,6 +1321,16 @@ onBeforeUnmount(() => {
           <div class="stb-detail-actions">
             <v-btn
               size="small"
+              variant="outlined"
+              color="primary"
+              prepend-icon="mdi-cookie-outline"
+              :disabled="busy"
+              :aria-label="`检查并续期${selected.name}的 Cookie`"
+              @click="perform('/cookie/check', { site_ids: [selected.id], force_relogin: true })"
+              >续期 Cookie</v-btn
+            >
+            <v-btn
+              size="small"
               variant="text"
               prepend-icon="mdi-content-copy"
               @click="copyDiagnostic"

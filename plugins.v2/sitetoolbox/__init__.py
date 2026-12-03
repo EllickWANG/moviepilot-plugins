@@ -52,7 +52,7 @@ class sitetoolbox(_PluginBase):
     plugin_name = "站点工具箱"
     plugin_desc = "站点诊断与维护工作台，统一监控计划及连续异常确认，支持 RSS、用户数据、缺失种子和馒头登录检查。"
     plugin_icon = "mdi-toolbox"
-    plugin_version = "1.6.5"
+    plugin_version = "1.6.6"
     plugin_author = "Ellick"
     plugin_order = 40
     auth_level = 1
@@ -2187,7 +2187,8 @@ def _record_relogin_attempt(plugin, site_id: Any, success: bool) -> None:
     plugin.save_data("cookie_relogin_backoff", records)
 
 def _check_and_relogin_sites(site_ids: Optional[List[int]] = None, timeout: int = 20,
-                             relogin_timeout: int = 60) -> List[Dict[str, Any]]:
+                             relogin_timeout: int = 60,
+                             force_relogin: bool = False) -> List[Dict[str, Any]]:
     """检查所选站点的 Cookie，失效的用保存的账号自动重新登录。"""
     plugin = sitetoolbox._instance
     accounts = {str(account.get("domain") or "").lower(): account
@@ -2218,7 +2219,7 @@ def _check_and_relogin_sites(site_ids: Optional[List[int]] = None, timeout: int 
             results.append({**check, "message": f"{check.get('message')}，{reason}"})
             continue
         # 连续失败的站点进入退避，避免每次巡检都重复登录触发站点风控。
-        if _in_relogin_backoff(plugin, site.id):
+        if not force_relogin and _in_relogin_backoff(plugin, site.id):
             results.append({**check, "state": "pending",
                             "message": f"{check.get('message')}，登录失败退避中"})
             continue
@@ -2340,7 +2341,9 @@ def _api_check_cookie(payload: Optional[dict] = Body(default=None)) -> schemas.R
     plugin = sitetoolbox._instance
     if not plugin:
         return schemas.Response(success=False, message="插件未初始化")
+    payload = payload or {}
     site_ids = _selected_site_ids(plugin, payload)
+    force_relogin = payload.get("force_relogin") is True
     if not site_ids:
         return schemas.Response(success=False, message="请选择需要检查的站点")
     def worker() -> str:
@@ -2350,7 +2353,8 @@ def _api_check_cookie(payload: Optional[dict] = Body(default=None)) -> schemas.R
             return "已有检测正在运行，跳过本次 Cookie 检查"
         try:
             results = _check_and_relogin_sites(site_ids, timeout=plugin._timeout,
-                                              relogin_timeout=max(plugin._timeout, 60))
+                                              relogin_timeout=max(plugin._timeout, 60),
+                                              force_relogin=force_relogin)
             plugin._save_cookie_results(results)
             relogin = sum(1 for item in results if item.get("message", "").startswith("已重新登录"))
             failed = sum(1 for item in results if item.get("state") == "error")

@@ -201,6 +201,21 @@ class CookieFlowTest(unittest.TestCase):
         self.assertTrue(relogin.called)
         self.assertEqual(results[0]["state"], "success")
 
+    def test_manual_check_retries_site_in_backoff(self):
+        self.plugin._save_site_accounts([{"domain": "example.club", "username": "u", "password": "CIPHER"}])
+        self.site_oper.return_value.list_order_by_pri.return_value = [site()]
+        PLUGIN._record_relogin_attempt(self.plugin, 1, False)
+        PLUGIN._record_relogin_attempt(self.plugin, 1, False)
+        expired = {"state": "error", "message": "Cookie 已失效", "needs_login": True}
+        with patch.object(PLUGIN, "_check_site_cookie", return_value=expired), \
+             patch.object(PLUGIN, "_relogin_site", return_value={"state": "success", "message": "已重新登录并更新 Cookie"}) as relogin:
+            skipped = PLUGIN._check_and_relogin_sites([1])
+            self.assertFalse(relogin.called)
+            self.assertIn("退避中", skipped[0]["message"])
+            retried = PLUGIN._check_and_relogin_sites([1], force_relogin=True)
+        self.assertTrue(relogin.called)
+        self.assertEqual(retried[0]["state"], "success")
+
     def test_valid_cookie_is_not_relogged(self):
         self.plugin._save_site_accounts([{"domain": "example.club", "username": "u", "password": "CIPHER"}])
         target = site()

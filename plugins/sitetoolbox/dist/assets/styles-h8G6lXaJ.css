@@ -768,8 +768,10 @@
 }
 .stb-detail-actions {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-start;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   padding-top: 8px;
 }
 .stb-detail-actions .v-btn {
