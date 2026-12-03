@@ -439,7 +439,7 @@ def login_site(url: str, username: str, password: str,
             page.wait_for_selector(submit_xpath)
             page.fill(username_xpath, username)
             page.fill(password_xpath, password)
-            if has_twostep:
+            if has_twostep and two_step_code:
                 # 动态码只有 30 秒有效期，必须临近提交时再生成。
                 otp_code = _two_step_code(two_step_code)
                 if not otp_code:

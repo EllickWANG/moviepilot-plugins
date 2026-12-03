@@ -229,6 +229,34 @@ class LoginPageTest(unittest.TestCase):
         self.assertIsNone(cookie)
         self.assertIn("缺少站点地址", message)
 
+    def test_optional_two_step_field_does_not_require_unconfigured_secret(self):
+        page = Mock()
+        page.content.return_value = "<html>login</html>"
+        page.url = "https://example.club/index.php"
+        page.evaluate.return_value = "test-ua"
+        context = Mock()
+        context.new_page.return_value = page
+        context.cookies.return_value = [{"name": "sid", "value": "ok"}]
+        page.context = context
+        browser = Mock()
+        browser.new_context.return_value = context
+        manager = Mock()
+        manager.__enter__ = Mock(return_value={"chromium": Mock()})
+        manager.__exit__ = Mock(return_value=False)
+        module = types.ModuleType("playwright.sync_api")
+        module.sync_playwright = Mock(return_value=manager)
+        xpaths = {"username": "//username", "password": "//password",
+                  "submit": "//submit", "twostep": "//optional-otp"}
+        with patch.dict(sys.modules, {"playwright": types.ModuleType("playwright"),
+                                      "playwright.sync_api": module}), \
+             patch.object(LOGIN.settings, "PLAYWRIGHT_BROWSER_TYPE", "chromium", create=True), \
+             patch.object(LOGIN, "_launch_browser", return_value=browser), \
+             patch.object(LOGIN, "_first_xpath", side_effect=lambda _html, key: xpaths.get(key)), \
+             patch.object(LOGIN, "_is_logged_in", return_value=True):
+            cookie, ua, message = LOGIN.login_site("https://example.club", "user", "pass")
+        self.assertEqual((cookie, ua, message), ("sid=ok", "test-ua", ""))
+        self.assertEqual(page.fill.call_count, 2)
+
 
 class BundledBrowserTest(unittest.TestCase):
     def test_downloads_only_matching_release_asset_and_verifies_hash(self):
