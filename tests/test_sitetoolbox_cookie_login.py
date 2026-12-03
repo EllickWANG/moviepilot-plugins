@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import importlib.util
+import io
 import sys
 import types
 import unittest
@@ -229,6 +231,24 @@ class LoginPageTest(unittest.TestCase):
 
 
 class BundledBrowserTest(unittest.TestCase):
+    def test_downloads_only_matching_release_asset_and_verifies_hash(self):
+        payload = io.BytesIO()
+        with zipfile.ZipFile(payload, "w") as bundle:
+            bundle.writestr("chrome-linux/headless_shell", b"browser")
+        response = Mock()
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        response.iter_content.return_value = [payload.getvalue()]
+        requests = types.ModuleType("requests")
+        requests.get = Mock(return_value=response)
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.dict(sys.modules, {"requests": requests}), \
+             patch.dict(LOGIN._BROWSER_SHA256, {"arm64": hashlib.sha256(payload.getvalue()).hexdigest()}):
+            archive = Path(directory) / "browser_bundles" / "linux-arm64.zip"
+            LOGIN._ensure_browser_archive(archive, "arm64")
+            self.assertEqual(archive.read_bytes(), payload.getvalue())
+            self.assertIn("linux-arm64.zip", requests.get.call_args.args[0])
+
     def test_selects_architecture_and_extracts_executable(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

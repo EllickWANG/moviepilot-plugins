@@ -57,7 +57,7 @@ MoviePilot 的站点诊断、监控和维护工作台，整合 RSS、用户数�
 
 ### 站点账号
 
-Linux 版插件的 Release 包内附 Chromium 无头浏览器，分别提供 amd64 和 arm64 文件。Cookie 自动续期会在第一次需要登录时解包当前架构的浏览器，不再依赖服务器现场下载浏览器。浏览器版本与 Playwright 的 Chromium revision 1234 对齐；升级宿主 Playwright 时应同步更新 Release 中的浏览器版本。系统动态库仍由 MoviePilot 容器提供。
+Linux 版插件的 Release 提供 Chromium 无头浏览器 amd64 和 arm64 文件。Cookie 自动续期首次需要登录时只下载并校验当前架构的资产，解包后复用；插件更新保持小体积。浏览器版本与 Playwright 的 Chromium revision 1234 对齐；升级宿主 Playwright 时应同步更新 Release 中的浏览器版本。系统动态库仍由 MoviePilot 容器提供。
 
 在 **设置 → 站点账号** 搜索并选择 MoviePilot 已有站点，再填写该站点的用户名和密码。站点名称和地址在 MoviePilot 的站点管理中维护。
 

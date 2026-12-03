@@ -13,19 +13,16 @@ jobs:
       - name: Download architecture-specific headless shells
         run: |
           set -euo pipefail
-          mkdir -p stage/browser_bundles
-          cp -a plugins.v2/sitetoolbox/. stage/
-          curl -fL --retry 3 'https://storage.googleapis.com/chrome-for-testing-public/151.0.7922.34/linux64/chrome-headless-shell-linux64.zip' -o stage/browser_bundles/linux-amd64.zip
-          curl -fL --retry 3 'https://cdn.playwright.dev/builds/chromium/1234/chromium-headless-shell-linux-arm64.zip' -o stage/browser_bundles/linux-arm64.zip
-          echo '3cfc2bd00d1bafcf8a68dc74c9c92bb7150ddc8d26ade948a776316e1cec4f14  stage/browser_bundles/linux-amd64.zip' | sha256sum -c -
-          echo 'b03443e1e1a60d06e07b6cdfe650b8c2bfcbb3db497d2b652f73dc6912f4ae15  stage/browser_bundles/linux-arm64.zip' | sha256sum -c -
-          unzip -tq stage/browser_bundles/linux-amd64.zip
-          unzip -tq stage/browser_bundles/linux-arm64.zip
-          test "$(unzip -Z1 stage/browser_bundles/linux-amd64.zip | grep -c 'chrome-headless-shell-linux64/chrome-headless-shell$')" = 1
-          test "$(unzip -Z1 stage/browser_bundles/linux-arm64.zip | grep -c 'chrome-linux/headless_shell$')" = 1
-          cd stage
-          zip -0qr "../${GITHUB_REF_NAME,,}.zip" .
+          mkdir -p browser_bundles
+          curl -fL --retry 3 'https://storage.googleapis.com/chrome-for-testing-public/151.0.7922.34/linux64/chrome-headless-shell-linux64.zip' -o browser_bundles/linux-amd64.zip
+          curl -fL --retry 3 'https://cdn.playwright.dev/builds/chromium/1234/chromium-headless-shell-linux-arm64.zip' -o browser_bundles/linux-arm64.zip
+          echo '3cfc2bd00d1bafcf8a68dc74c9c92bb7150ddc8d26ade948a776316e1cec4f14  browser_bundles/linux-amd64.zip' | sha256sum -c -
+          echo 'b03443e1e1a60d06e07b6cdfe650b8c2bfcbb3db497d2b652f73dc6912f4ae15  browser_bundles/linux-arm64.zip' | sha256sum -c -
+          unzip -tq browser_bundles/linux-amd64.zip
+          unzip -tq browser_bundles/linux-arm64.zip
+          test "$(unzip -Z1 browser_bundles/linux-amd64.zip | grep -c 'chrome-headless-shell-linux64/chrome-headless-shell$')" = 1
+          test "$(unzip -Z1 browser_bundles/linux-arm64.zip | grep -c 'chrome-linux/headless_shell$')" = 1
       - name: Publish plugin release asset
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "${GITHUB_REF_NAME,,}.zip" --title "$GITHUB_REF_NAME" --notes 'Site Toolbox with Linux amd64 and arm64 Chromium headless shell.'
+        run: gh release create "$GITHUB_REF_NAME" browser_bundles/linux-amd64.zip browser_bundles/linux-arm64.zip --title "$GITHUB_REF_NAME" --notes 'Site Toolbox browser assets for Linux amd64 and arm64.'

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import platform
 import re
 from pathlib import Path
@@ -81,6 +82,37 @@ class CaptchaError(Exception):
 
 
 _browser_unpack_lock = Lock()
+_BROWSER_VERSION = "1.6.7"
+_BROWSER_SHA256 = {
+    "amd64": "3cfc2bd00d1bafcf8a68dc74c9c92bb7150ddc8d26ade948a776316e1cec4f14",
+    "arm64": "b03443e1e1a60d06e07b6cdfe650b8c2bfcbb3db497d2b652f73dc6912f4ae15",
+}
+
+
+def _ensure_browser_archive(archive: Path, arch: str) -> None:
+    """从本插件 Release 取当前架构资产，并在落盘前校验。"""
+    if archive.is_file():
+        return
+    import requests
+    url = ("https://github.com/EllickWANG/moviepilot-plugins/releases/download/"
+           f"sitetoolbox_v{_BROWSER_VERSION}/linux-{arch}.zip")
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    temporary = archive.with_suffix(".download")
+    digest = hashlib.sha256()
+    try:
+        with requests.get(url, proxies=getattr(settings, "PROXY", None) or None,
+                          stream=True, timeout=(15, 180)) as response:
+            response.raise_for_status()
+            with temporary.open("wb") as output:
+                for chunk in response.iter_content(chunk_size=1024 * 1024):
+                    if chunk:
+                        output.write(chunk)
+                        digest.update(chunk)
+        if digest.hexdigest() != _BROWSER_SHA256[arch]:
+            raise RuntimeError("浏览器资产校验失败")
+        temporary.replace(archive)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _launch_browser(playwright, browser_type: str, headless: bool):
@@ -93,14 +125,12 @@ def _launch_browser(playwright, browser_type: str, headless: bool):
         raise RuntimeError(f"站点工具箱未打包当前 CPU 架构的浏览器：{platform.machine()}")
     root = Path(__file__).resolve().parent
     archive = root / "browser_bundles" / f"linux-{arch}.zip"
-    if not archive.is_file():
-        # 源码开发环境仍可使用宿主已安装的浏览器。
-        return browser.launch(headless=headless)
     target = root / "browser_runtime" / arch
     executable = (target / "chrome-headless-shell-linux64" / "chrome-headless-shell"
                   if arch == "amd64" else target / "chrome-linux" / "headless_shell")
     with _browser_unpack_lock:
         if not executable.is_file():
+            _ensure_browser_archive(archive, arch)
             target.mkdir(parents=True, exist_ok=True)
             with zipfile.ZipFile(archive) as bundle:
                 for item in bundle.infolist():
