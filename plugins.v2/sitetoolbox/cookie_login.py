@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import platform
 import re
+import time
 from pathlib import Path
 from threading import Lock
 import zipfile
@@ -200,6 +202,32 @@ def _login_markers(html_text: str) -> Dict[str, Any]:
         return markers
     except Exception:
         return {}
+
+
+def _describe_login_response(body: str) -> str:
+    """从登录接口响应里提取站点给出的拒绝原因，取不到时返回空串。
+
+    站点多用 AJAX 登录，真正的拒绝原因只在接口响应里，页面 DOM 往往看不到。
+    只输出可读信息：JSON 取提示字段，取不到时只列字段名，避免把令牌写进日志。
+    """
+    text = (body or "").strip()
+    if not text:
+        return ""
+    try:
+        data = json.loads(text)
+    except Exception:
+        data = None
+    if isinstance(data, dict):
+        for key in ("message", "msg", "error", "info", "tip", "description", "result"):
+            value = data.get(key)
+            if value:
+                content = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+                return f"{key}={content}"[:200]
+        return "JSON 字段：" + ",".join(str(key) for key in list(data)[:12])
+    if "<" in text and ">" in text:
+        return _visible_text(text, 200) or re.sub(r"<[^>]+>", " ", text)[:200]
+    # 纯文本响应可能夹带令牌，先把长串掩掉再记录。
+    return re.sub(r"[A-Za-z0-9_\-]{16,}", "***", text)[:200]
 
 
 def _rejection_hints(text: str) -> List[str]:
@@ -565,7 +593,7 @@ def login_site(url: str, username: str, password: str,
 
     log_event("登录开始", 域名=StringUtils.get_url_domain(url), 地址=url, 用户名=username,
               口令长度=len(password or ""), 口令指纹=secret_fingerprint(password),
-              二步验证="已配置" if two_step_code else "未配置", 无头模式=headless,
+              二步密钥="已配置" if two_step_code else "未配置（该账号无二步验证）", 无头模式=headless,
               超时秒=timeout, 代理="启用" if proxies else "未启用",
               验证码识别="可用" if captcha_solver else "未配置")
 
@@ -583,7 +611,7 @@ def login_site(url: str, username: str, password: str,
         log_event("登录表单识别", 地址=page.url, 标题=_page_title(html_text),
                   页面长度=len(html_text), 用户名框=username_xpath or "未命中",
                   密码框=password_xpath or "未命中", 提交按钮=submit_xpath or "未命中",
-                  验证码框=captcha_xpath or "未命中", 二步验证="有" if has_twostep else "无",
+                  验证码框=captcha_xpath or "未命中", 站点二步字段="有（可选）" if has_twostep else "无",
                   页面控件=",".join(_input_summary(html_text)) or "无")
         if not username_xpath:
             log_event("未找到用户名输入框", level="error", 地址=page.url,
@@ -601,6 +629,8 @@ def login_site(url: str, username: str, password: str,
                       页面文本=_visible_text(html_text))
             return None, None, "未找到登录按钮"
 
+        # 登录接口给出的原始原因，页面 DOM 里通常看不到。
+        response_summary = ""
         try:
             page.wait_for_selector(submit_xpath)
             page.fill(username_xpath, username)
@@ -634,8 +664,48 @@ def login_site(url: str, username: str, password: str,
                         return None, None, "验证码识别失败"
                     element.fill(code)
                     log_event("已填写验证码", 地址=page.url, 长度=len(code))
+            # 站点多用 AJAX 登录：提交后立刻读页面只能看到“登录中...”这类中间态。
+            # 这里先等登录接口的响应，拿到站点自己的拒绝原因，再回页面取渲染结果。
+            captured: List[Any] = []
+
+            def _capture(response) -> None:
+                try:
+                    method = str(response.request.method).upper()
+                    content_type = str(response.headers.get("content-type") or "")
+                    if method == "POST" or "json" in content_type.lower():
+                        captured.append(response)
+                except Exception:
+                    pass
+
+            try:
+                page.on("response", _capture)
+            except Exception:
+                pass
             page.click(submit_xpath)
+            deadline = time.time() + min(timeout, 20)
+            while time.time() < deadline:
+                if captured:
+                    break
+                try:
+                    if _is_logged_in(page.content() or ""):
+                        break
+                except Exception:
+                    pass
+                page.wait_for_timeout(500)
+            for response in captured[:5]:
+                try:
+                    body = response.text() or ""
+                except Exception as body_err:
+                    body = ""
+                    log_event("登录响应体读取失败", level="warning", 错误=repr(body_err))
+                summary = _describe_login_response(body)
+                if summary:
+                    response_summary = summary
+                log_event("登录接口响应", 地址=response.url, 状态码=response.status,
+                          响应说明=summary or "无可读内容")
             page.wait_for_load_state("networkidle", timeout=timeout * 1000)
+            # 等前端把错误提示渲染出来，再读页面。
+            page.wait_for_timeout(1500)
             log_event("已提交登录", 地址=page.url, 标题=_page_title(page.content() or ""))
         except Exception as err:
             log_event("提交登录异常", level="error", 地址=page.url, 错误=repr(err))
@@ -645,7 +715,7 @@ def login_site(url: str, username: str, password: str,
         # 二次验证可能落在独立页面，需要再填一次动态码。
         if "verify" in page.url:
             log_event("进入二步验证页面", 地址=page.url,
-                      二步密钥="已配置" if two_step_code else "未配置")
+                      二步密钥="已配置" if two_step_code else "未配置（该账号无二步验证）")
             if not two_step_code:
                 return None, None, "需要二步验证"
             html = etree.HTML(page.content())
@@ -692,15 +762,24 @@ def login_site(url: str, username: str, password: str,
                     message = str(messages[0]).strip()
                     hints = _rejection_hints(message)
                     log_event("站点拒绝登录", level="error", 地址=page.url,
-                              站点提示=message or "空", 疑似原因="、".join(hints) or "无")
+                              站点提示=message or "空", 接口返回=response_summary or "无",
+                              疑似原因="、".join(hints) or "无")
                     return None, None, message
             finally:
                 del html
         hints = _rejection_hints(text)
+        if response_summary:
+            # 站点自己给的说法比关键词猜测可靠。
+            hints = _rejection_hints(response_summary) or hints
         log_event("登录失败", level="error", 地址=page.url, 标题=_page_title(html_text),
-                  登录态标志=markers, 疑似原因="、".join(hints) or "无",
-                  页面文本=text or "空")
-        detail = f"（疑似原因：{'、'.join(hints)}）" if hints else ""
+                  登录态标志=markers, 站点返回=response_summary or "无",
+                  疑似原因="、".join(hints) or "无", 页面文本=text or "空")
+        parts = []
+        if response_summary:
+            parts.append(f"站点返回：{response_summary}")
+        if hints:
+            parts.append("疑似原因：" + "、".join(hints))
+        detail = f"（{'；'.join(parts)}）" if parts else ""
         return None, None, f"登录失败{detail}"
 
     # Playwright 体积较大且只在真正登录时才需要，延迟导入避免拖慢插件加载。

@@ -318,7 +318,7 @@ class DiagnosticLogTest(unittest.TestCase):
         return texts
 
     @staticmethod
-    def fake_page(cookie_value="ok"):
+    def fake_page(cookie_value="ok", response_body=None):
         page = Mock()
         page.content.return_value = "<html>login</html>"
         page.url = "https://example.club/index.php"
@@ -334,6 +334,17 @@ class DiagnosticLogTest(unittest.TestCase):
         manager.__exit__ = Mock(return_value=False)
         module = types.ModuleType("playwright.sync_api")
         module.sync_playwright = Mock(return_value=manager)
+        if response_body is not None:
+            # 模拟站点用 AJAX 提交：点击时立刻返回登录接口响应。
+            handlers = {}
+            page.on = Mock(side_effect=lambda event, cb: handlers.__setitem__(event, cb))
+            origin_click = page.click
+
+            def click(*args, **kwargs):
+                handlers["response"](FakeResponse(response_body))
+                return origin_click(*args, **kwargs)
+
+            page.click = Mock(side_effect=click)
         return page, module, browser
 
     def run_login(self, page, module, browser, logged_in, visible_text):
@@ -361,7 +372,7 @@ class DiagnosticLogTest(unittest.TestCase):
         self.assertEqual(LOGIN.secret_fingerprint(""), "")
 
     def test_failed_login_reports_reason_without_leaking_password(self):
-        page, module, browser = self.fake_page()
+        page, module, browser = self.fake_page(response_body="")
         cookie, ua, message = self.run_login(page, module, browser, False, "密码错误，账号或密码不正确")
         self.assertIsNone(cookie)
         self.assertIn("疑似原因", message)
@@ -374,7 +385,7 @@ class DiagnosticLogTest(unittest.TestCase):
             self.assertNotIn(self.PASSWORD, item)
 
     def test_successful_login_logs_cookie_names_but_not_values(self):
-        page, module, browser = self.fake_page(self.COOKIE_VALUE)
+        page, module, browser = self.fake_page(self.COOKIE_VALUE, response_body="")
         cookie, ua, message = self.run_login(page, module, browser, True, "")
         self.assertEqual(cookie, f"sid={self.COOKIE_VALUE}")
         texts = self.logged_texts()
@@ -384,10 +395,81 @@ class DiagnosticLogTest(unittest.TestCase):
             self.assertNotIn(self.PASSWORD, item)
 
     def test_login_start_records_credential_fingerprint(self):
-        page, module, browser = self.fake_page()
+        page, module, browser = self.fake_page(response_body="")
         self.run_login(page, module, browser, True, "")
         starts = [item for item in self.logged_texts() if "登录开始" in item]
         self.assertTrue(starts)
         self.assertIn(LOGIN.secret_fingerprint(self.PASSWORD), starts[0])
         self.assertIn("口令长度", starts[0])
+
+    def test_two_step_is_optional_in_the_log(self):
+        # 没有二步密钥只代表该账号没有二步验证，不是失败原因。
+        page, module, browser = self.fake_page(response_body="")
+        self.run_login(page, module, browser, True, "")
+        starts = [item for item in self.logged_texts() if "登录开始" in item]
+        self.assertTrue(starts)
+        self.assertIn("二步密钥=未配置", starts[0])
+
+
+class FakeResponse:
+    """模拟登录接口的响应对象。"""
+
+    def __init__(self, body: str, url: str = "https://example.club/login.php", status: int = 200):
+        self.url = url
+        self.status = status
+        self._body = body
+        self.request = types.SimpleNamespace(method="POST")
+        self.headers = {"content-type": "application/json"}
+
+    def text(self) -> str:
+        return self._body
+
+
+class LoginResponseTest(unittest.TestCase):
+    """登录接口响应：取出站点自己的拒绝原因，且不把令牌写进日志。"""
+
+    PASSWORD = "sup3r-secret-pw"
+
+    def setUp(self):
+        LOGIN.logger.reset_mock()
+
+    @staticmethod
+    def logged_texts():
+        texts = []
+        for name in ("info", "warning", "error"):
+            for call in getattr(LOGIN.logger, name).call_args_list:
+                if call.args:
+                    texts.append(str(call.args[0]))
+        return texts
+
+    def test_reads_message_field_from_json(self):
+        self.assertEqual(LOGIN._describe_login_response('{"message":"密码错误"}'), "message=密码错误")
+
+    def test_reads_error_field(self):
+        self.assertIn("账号不存在", LOGIN._describe_login_response('{"error":"账号不存在"}'))
+
+    def test_lists_field_names_without_values(self):
+        summary = LOGIN._describe_login_response('{"token":"abcdef1234567890abcd","uid":9}')
+        self.assertIn("token", summary)
+        self.assertNotIn("abcdef1234567890abcd", summary)
+
+    def test_reads_visible_text_from_html(self):
+        self.assertIn("密码错误", LOGIN._describe_login_response("<html><body><p>密码错误</p></body></html>"))
+
+    def test_masks_long_tokens_in_plain_text(self):
+        summary = LOGIN._describe_login_response("failed token=abcdefghijklmnopqrstuvwxyz012345")
+        self.assertNotIn("abcdefghijklmnopqrstuvwxyz012345", summary)
+
+    def test_empty_body_returns_empty(self):
+        self.assertEqual(LOGIN._describe_login_response(""), "")
+
+    def test_captured_response_reason_is_reported(self):
+        page, module, browser = DiagnosticLogTest.fake_page(self, response_body='{"message":"密码错误"}')
+        cookie, ua, message = DiagnosticLogTest.run_login(self, page, module, browser, False, "登录中...")
+        self.assertIsNone(cookie)
+        self.assertIn("站点返回：message=密码错误", message)
+        texts = self.logged_texts()
+        self.assertTrue(any("登录接口响应" in item for item in texts))
+        for item in texts:
+            self.assertNotIn(self.PASSWORD, item)
 
